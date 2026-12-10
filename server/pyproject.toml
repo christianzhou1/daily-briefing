@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "daily-briefing-server"
+version = "0.1.0"
+description = "Curator loop, ingest, and Lambda handlers for daily briefing"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0", "tzdata>=2024.1"]
+local = [
+    "openai>=1.60.0",
+    "python-dotenv>=1.0.0",
+    "feedparser>=6.0.11",
+    "httpx>=0.27.0",
+    "trafilatura>=2.0.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["briefing*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

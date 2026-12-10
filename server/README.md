@@ -1,0 +1,103 @@
+# server
+
+Python package for ingest, curator loop, chat tools, and Lambda handlers.
+
+## Setup (imports)
+
+From this directory (`server/`), create a venv and install the package editable so `import briefing...` works everywhere (pytest, REPL, Lambda packaging later):
+
+```powershell
+cd projects/daily-briefing/server
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -e ".[dev]"
+```
+
+Then use absolute package imports:
+
+```python
+from briefing.curator.validate import validate_and_maybe_persist
+from briefing.curator import tools
+```
+
+Do **not** use `from validate import ...` (that only works if you hack `sys.path`). Do **not** rely on `PYTHONPATH` once the editable install is in place.
+
+`pyproject.toml` also sets `tool.pytest.ini_options.pythonpath = ["."]` as a backup for tests.
+
+Add `.venv/` to gitignore at the project or repo level if it is not already ignored.
+
+## Suggested modules (create as you go)
+
+```text
+server/
+  pyproject.toml
+  briefing/
+    __init__.py
+    agent/
+      runner.py       # shared for-loop — start here
+      fake_model.py
+      model.py        # later: OpenAI client
+    curator/
+      tools.py
+      validate.py
+      fallback.py
+      morning.py
+    handlers/
+      curate.py       # Lambda entry
+    repo/             # Dynamo later; in-memory first
+  tests/
+    test_runner.py
+```
+
+## Assignment 1 (do this first)
+
+Implement a **local** curator loop with a **fake model**. No Dynamo, no CDK, no OpenAI.
+
+Target behavior (from the note’s pseudocode):
+
+- `run_curator(messages tools…)` loops up to `MAX_STEPS`
+- Fake model returns a scripted sequence of tool calls
+- Handlers: at least `search_candidates` (fixture ids), `read_candidate`, `submit_edition`
+- Bad id on submit → `{ok: false, errors: [...]}`; loop can continue
+- Good submit → `{ok: true}`; function returns success
+- Test: one bad submit then a fixed submit → edition persisted in an in-memory dict
+
+Implemented locally (Assignment 1 core):
+
+- `briefing/curator/loop.py` — `run_curator`
+- `briefing/curator/validate.py` — `validate_and_maybe_persist`
+- `briefing/curator/morning.py` — `morning_job` / `prepare_pool` stub / `run_more`
+- `briefing/curator/tools.py` — search/read/profile/recent + schemas
+- `briefing/curator/fallback.py` — code fallback
+- `briefing/agent/fake_model.py` — scripted model
+- `briefing/repo/memory.py` — in-memory repo
+- `tests/test_curator_loop.py`
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+pytest -v
+```
+
+## Local OpenAI curate (minimum path)
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+pip install -e ".[local]"
+
+# Secrets: copy .env.example → .env and fill in (gitignored)
+# OPENAI_API_KEY=...
+# CURATOR_MODEL=gpt-4.1-mini
+
+python scripts/build_pool_csv.py          # RSS → CSV (default)
+python scripts/build_pool_csv.py --starter  # offline fixtures
+python scripts/run_curate_local.py --force
+```
+
+`briefing.env.load_env()` reads `OPENAI_API_KEY` / `CURATOR_MODEL` from `server/.env` or `daily-briefing/.env` (gitignored).
+
+- Pool CSV: `data/candidate_pool.csv`
+- Edition JSON: `data/editions/<date>.json`
+
+Default feeds (tech / economy / politics): OpenAI blog, YC blog, BBC tech/business/politics, Fed press. Edit `briefing/ingest/rss.py` to change them.
+
+Next: CDK + CURATE Lambda.
