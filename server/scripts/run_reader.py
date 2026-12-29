@@ -23,7 +23,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Daily briefing morning reader")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
-    parser.add_argument("--demo", action="store_true", help="Seed local fixture sources")
+    parser.add_argument("--demo", action="store_true", help="Seed the RSS catalog and demo YouTube channels")
     parser.add_argument(
         "--state",
         default=str(ROOT / "data" / "mvp-state.json"),

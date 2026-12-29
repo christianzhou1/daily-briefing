@@ -7,7 +7,14 @@ from briefing.coming_up import extract_dates, parse_today
 from briefing.edition import build_edition
 from briefing.ingest.feeds import parse_feed, parse_opml
 from briefing.ingest.pipeline import ingest_subscriptions
-from briefing.ingest.youtube import channel_id_from_input, fetch_uploads
+from briefing.demo_sources import DEMO_YOUTUBE
+from briefing.ingest.youtube import (
+    channel_id_from_input,
+    channel_id_from_public_page,
+    fetch_uploads,
+    parse_channel_videos_page,
+)
+from briefing.web.server import seed_demo
 from briefing.morning_mvp import run_morning
 from briefing.push import due_reminders, request_reminder
 from briefing.repo.state import StateStore
@@ -108,6 +115,32 @@ def test_youtube_channel_id_and_atom():
     rows = fetch_uploads("UCdemo000000000000000001", {"id": "yt-demo", "title": "Demo Channel", "section": "other"}, xml_text=xml)
     assert rows[0]["kind"] == "video"
     assert "youtube.com/watch" in rows[0]["url"]
+    html = '''
+      <link rel="canonical" href="https://www.youtube.com/channel/UCnxQ8o9RpqxGF2oLHcCn9VQ">
+      <link rel="alternate" href="https://www.youtube.com/feeds/videos.xml?channel_id=UCnxQ8o9RpqxGF2oLHcCn9VQ">
+      "channelId":"UCt7fwAhXDy3oNFTAzF2o8Pw"
+    '''
+    assert channel_id_from_public_page(html) == "UCnxQ8o9RpqxGF2oLHcCn9VQ"
+    page = '''<script>var ytInitialData = {"contents":[{"lockupViewModel":{"contentId":"dQw4w9wgGcQ","metadata":{"lockupMetadataViewModel":{"title":{"content":"Studio session"},"metadata":{"contentMetadataViewModel":{"metadataRows":[{"metadataParts":[{"text":{"content":"1d ago"}}]}]}}}}}}]};</script>'''
+    page_rows = parse_channel_videos_page(page, {"id": "yt-demo", "title": "Demo Channel", "section": "other"})
+    assert page_rows[0]["kind"] == "video"
+    assert page_rows[0]["title"] == "Studio session"
+    assert page_rows[0]["published_at"].startswith("20")
+
+
+def test_demo_seed_uses_catalog_and_top_youtube(tmp_path: Path):
+    store = _store(tmp_path)
+    seed_demo(store, "http://127.0.0.1:8765")
+    titles = {row["title"] for row in store.subscriptions()}
+    assert "The Verge" in titles
+    assert "Pitchfork" in titles
+    assert "Ontario Newsroom" in titles
+    assert "City of Toronto" in titles
+    assert "CBC Toronto" not in titles
+    assert "Demo Articles" not in titles
+    for channel in DEMO_YOUTUBE:
+        assert channel["title"] in titles
+    assert all(row.get("type") in {"rss", "youtube"} for row in store.subscriptions())
 
 
 def _seed_four(store: StateStore) -> None:

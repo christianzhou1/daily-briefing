@@ -110,11 +110,11 @@ pip install -e ".[local]"
 python scripts/run_reader.py --demo
 ```
 
-Open `http://127.0.0.1:8765`. Without `--demo`, add a catalog source or paste a feed, then build today's edition.
+Open `http://127.0.0.1:8765`. `--demo` seeds the agreed RSS catalog, including Ontario Newsroom and City of Toronto, plus a short YouTube slice from the top of the relevancy-sorted subscription list: Frankie Fey, underscores, Swiftologist, D'Angelo, Mic The Snare, fantano, and Schaffrillas Productions. Without `--demo`, add a catalog source or paste a feed, then build today's edition.
 
 State is stored in `data/mvp-state.json` (gitignored). Items are never deleted. Shown and unread items leave the next slate and stay in history. Skip does not return. Only saved items form a backlog.
 
-YouTube channel URLs with `/channel/UC…` work without an API key, using the public upload feed. Listing your existing YouTube subscriptions needs `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`. Resolving an `@handle` needs `YOUTUBE_API_KEY`. Adding a channel in this app does not subscribe you on YouTube.
+YouTube channel URLs with `/channel/UC…` work without an API key, using the public upload feed. An `@handle` can be resolved from that channel's public page when `YOUTUBE_API_KEY` is unset. Listing your existing YouTube subscriptions needs `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`. Adding a channel in this app does not subscribe you on YouTube.
 
 Calendar checks use Google Calendar when authorized, otherwise a local calendar. Writes happen only after you confirm. Outlook is not in this MVP.
 

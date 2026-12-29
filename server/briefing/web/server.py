@@ -16,6 +16,7 @@ from urllib.parse import parse_qs, urlparse
 
 from briefing.calendar_sync import add_local_event, calendar_events_for, write_confirmed_event
 from briefing.catalog import CATALOG
+from briefing.demo_sources import DEMO_YOUTUBE
 from briefing.edition import attach_calendar, edition_date_now
 from briefing.google_oauth import (
     CALENDAR_SCOPES,
@@ -37,23 +38,19 @@ FIXTURE_DIR = WEB_DIR / "fixtures"
 
 
 def seed_demo(store: StateStore, base_url: str) -> None:
-    add_rss_feed(store, f"{base_url}/fixtures/article.xml", title="Demo Articles", kind="article")
-    add_rss_feed(store, f"{base_url}/fixtures/newsletter.xml", title="Demo Newsletter", kind="newsletter")
-    add_rss_feed(store, f"{base_url}/fixtures/podcast.xml", title="Demo Podcast", kind="podcast")
-    store.add_subscription(
-        {
-            "id": "yt-UCdemo000000000000000001",
-            "type": "youtube",
-            "kind": "video",
-            "title": "Demo Channel",
-            "url": f"{base_url}/fixtures/youtube.xml",
-            "channel_id": "UCdemo000000000000000001",
-            "category": "YouTube",
-            "section": "other",
-            "headline_only": False,
-            "youtube_subscribe": False,
-        }
-    )
+    """Seed the agreed RSS catalog and a short slice of the user's YouTube list."""
+    del base_url  # Demo now uses the live catalog and public YouTube upload feeds.
+    for row in CATALOG:
+        if row.get("blocked"):
+            continue
+        add_catalog_source(store, row["id"])
+    for channel in DEMO_YOUTUBE:
+        add_youtube_channel(
+            store,
+            channel["channel_id"],
+            title=channel["title"],
+            channel_id=channel["channel_id"],
+        )
 
 
 class ReaderApp:
@@ -284,8 +281,6 @@ def serve(*, host: str, port: int, state_path: str, demo: bool = False) -> None:
     public_url = os.environ.get("READER_PUBLIC_URL") or f"http://{host}:{port}"
     app = ReaderApp(store, public_url=public_url)
     httpd = ThreadingHTTPServer((host, port), make_handler(app))
-    # Demo fixtures are served by this process, so ingest has to wait until
-    # the socket is accepting connections.
     if demo:
         thread = threading.Thread(target=httpd.serve_forever, daemon=True)
         thread.start()

@@ -1,8 +1,8 @@
 """Build a finite grouped morning edition from unseen items.
 
-The existing curator still picks a finite slate with section caps. This
-module then groups those items, cites them, and adds a one-line catch-up
-for sources that still have unseen items off the slate.
+The reader picks a finite newest-first slate, then groups those items,
+cites them, and adds a one-line catch-up for sources that still have
+unseen items off the slate.
 """
 
 from __future__ import annotations
@@ -15,8 +15,6 @@ from zoneinfo import ZoneInfo
 
 from briefing.coming_up import coming_up_from_items, parse_today
 from briefing.config import CuratorConfig
-from briefing.curator.fallback import code_fallback
-from briefing.repo.memory import MemoryRepo
 from briefing.repo.state import StateStore
 from briefing.skip_memory import candidate_items
 
@@ -31,29 +29,10 @@ def edition_date_now(now: datetime | None = None) -> str:
     return current.date().isoformat()
 
 
-def repo_from_candidates(store: StateStore, edition_date: str) -> MemoryRepo:
-    repo = MemoryRepo()
-    ids = []
-    for item in candidate_items(store):
-        repo.items[item["id"]] = {
-            "id": item["id"],
-            "kind": item.get("kind") or "article",
-            "title": item.get("title") or "",
-            "source": item.get("source") or "",
-            "section": item.get("section") or "other",
-            "excerpt": item.get("excerpt") or "",
-            "body": item.get("body") or item.get("title") or "",
-            "url": item.get("url") or "",
-            "cluster": item.get("cluster") or item["id"],
-            "show": item.get("show") or "",
-            "published_at": item.get("published_at") or "",
-        }
-        ids.append(item["id"])
-    repo.set_snapshot(edition_date, ids)
-    return repo
-
-
 def _group_label(item: dict[str, Any]) -> str:
+    # Source title is a stabler group than the first word of a headline.
+    if item.get("source_title"):
+        return str(item["source_title"])
     words = re.findall(r"[A-Za-z][A-Za-z0-9'-]{2,}", item.get("title") or "")
     kept = [word for word in words if word.lower() not in STOP]
     if kept:
@@ -129,17 +108,51 @@ def cite_items(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     ]
 
 
-def _hydrate(store: StateStore, plan_items: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    rows = []
-    for row in plan_items:
-        item = store.item(row["id"])
-        if not item:
-            continue
-        item["why"] = row.get("why") or ""
-        item["section"] = row.get("section") or item.get("section") or "other"
-        item["state"] = store.state_of(item["id"])
-        rows.append(item)
-    return rows
+def pick_reader_slate(items: list[dict[str, Any]], config: CuratorConfig) -> list[dict[str, Any]]:
+    """Newest unseen items, with the same source cap for RSS and YouTube.
+
+    The old curator fallback sorted oldest first, which buried today's articles
+    under older videos. The morning reader wants the current mix.
+    """
+    ordered = sorted(items, key=lambda item: item.get("published_at") or "", reverse=True)
+    picked: list[dict[str, Any]] = []
+    source_counts: dict[str, int] = {}
+
+    def try_add(item: dict[str, Any]) -> bool:
+        source = item.get("source") or "unknown"
+        if source_counts.get(source, 0) >= config.source_cap:
+            return False
+        if any(row["id"] == item["id"] for row in picked):
+            return False
+        picked.append(item)
+        source_counts[source] = source_counts.get(source, 0) + 1
+        return True
+
+    def newest_per_source(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        chosen = []
+        seen: set[str] = set()
+        for item in rows:
+            source = item.get("source") or "unknown"
+            if source in seen:
+                continue
+            seen.add(source)
+            chosen.append(item)
+        return chosen
+
+    videos = newest_per_source([item for item in ordered if item.get("kind") == "video"])
+    others = newest_per_source([item for item in ordered if item.get("kind") != "video"])
+    # Alternate so a long RSS catalog cannot fill the slate before YouTube.
+    while (videos or others) and len(picked) < config.item_cap:
+        if others:
+            try_add(others.pop(0))
+        if videos and len(picked) < config.item_cap:
+            try_add(videos.pop(0))
+
+    for item in ordered:
+        if len(picked) >= config.item_cap:
+            break
+        try_add(item)
+    return picked[: config.item_cap]
 
 
 def build_edition(
@@ -153,8 +166,8 @@ def build_edition(
     if existing:
         return existing
 
-    repo = repo_from_candidates(store, edition_date)
-    pool_size = len(repo.items)
+    candidates = candidate_items(store)
+    pool_size = len(candidates)
     config = CuratorConfig(
         timezone=READER_TZ,
         min_items=min(5, pool_size) if pool_size else 0,
@@ -162,23 +175,19 @@ def build_edition(
         require_inspected_ids=False,
     )
     if pool_size == 0:
-        plan = {
-            "theme": "No new items this morning.",
-            "gist": "Every saved source was checked. There are no unseen items to put on the slate.",
-            "must_read_ids": [],
-            "items": [],
-            "coverage": {"tech": 0, "economy": 0, "politics": 0, "other": 0},
-            "gaps": [],
-        }
+        slate = []
+        theme = "No new items this morning."
+        gist = "Every saved source was checked. There are no unseen items to put on the slate."
     else:
-        plan = code_fallback(repo, edition_date, [], config)
-        # The MVP reader uses the deterministic slate when no model is configured.
-        # Keep the same caps, but do not describe that path as a curator failure.
-        picked = len(plan.get("items") or [])
-        plan["theme"] = "Morning edition"
-        plan["gist"] = f"Today's slate has {picked} items from your saved sources."
-
-    slate = _hydrate(store, plan.get("items") or [])
+        picked = pick_reader_slate(candidates, config)
+        slate = []
+        for item in picked:
+            row = dict(item)
+            row["why"] = row.get("title") or ""
+            row["state"] = store.state_of(row["id"])
+            slate.append(row)
+        theme = "Morning edition"
+        gist = f"Today's slate has {len(slate)} items from your saved sources."
     slate_ids = {item["id"] for item in slate}
     catch_up = catch_up_lines(store, slate_ids)
     gaps = recorded_gaps(store, edition_date, catch_up)
@@ -197,8 +206,8 @@ def build_edition(
     edition = {
         "edition_date": edition_date,
         "status": "ready",
-        "theme": plan.get("theme"),
-        "gist": plan.get("gist"),
+        "theme": theme,
+        "gist": gist,
         "groups": group_items(slate),
         "items": slate,
         "citations": cite_items(slate),

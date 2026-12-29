@@ -25,8 +25,11 @@ def ingest_subscriptions(
             continue
         try:
             if source.get("type") == "youtube":
-                xml_text = fetch(source["url"])
-                rows = fetch_uploads(source["channel_id"], source, xml_text=xml_text)
+                if fetch is fetch_text:
+                    rows = fetch_uploads(source["channel_id"], source)
+                else:
+                    xml_text = fetch(source["url"])
+                    rows = fetch_uploads(source["channel_id"], source, xml_text=xml_text)
             else:
                 xml_text = fetch(source["url"])
                 rows = parse_feed(xml_text, source)

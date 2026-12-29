@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import re
+import time
 import xml.etree.ElementTree as ET
 from email.utils import parsedate_to_datetime
 from typing import Any
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from briefing.ingest.rss import cluster_key, item_id_for_url
@@ -13,10 +15,24 @@ from briefing.ingest.rss import cluster_key, item_id_for_url
 USER_AGENT = "daily-briefing-mvp/0.1"
 
 
-def fetch_text(url: str, timeout: float = 20.0) -> str:
-    req = Request(url, headers={"User-Agent": USER_AGENT})
-    with urlopen(req, timeout=timeout) as resp:
-        return resp.read().decode("utf-8", errors="replace")
+def fetch_text(url: str, timeout: float = 20.0, *, retries: int = 3) -> str:
+    """Fetch a feed body. Retry 503s: YouTube's public upload feed uses that for blips."""
+    last_error: Exception | None = None
+    for attempt in range(retries):
+        req = Request(url, headers={"User-Agent": USER_AGENT})
+        try:
+            with urlopen(req, timeout=timeout) as resp:
+                return resp.read().decode("utf-8", errors="replace")
+        except HTTPError as exc:
+            last_error = exc
+            if exc.code != 503 or attempt == retries - 1:
+                raise
+        except URLError as exc:
+            last_error = exc
+            if attempt == retries - 1:
+                raise
+        time.sleep(0.6 * (attempt + 1))
+    raise last_error or RuntimeError(f"fetch failed: {url}")
 
 
 def _text(node: ET.Element | None) -> str:
