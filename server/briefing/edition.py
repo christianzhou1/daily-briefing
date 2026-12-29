@@ -122,6 +122,19 @@ def _edition_has_editor_notes(edition: dict[str, Any]) -> bool:
     return False
 
 
+def _edition_notes_complete(edition: dict[str, Any]) -> bool:
+    layout = edition.get("layout") or {}
+    sections = list(layout.get("sections") or [])
+    groups = [section for section in sections if section.get("kind") == "group"]
+    if groups:
+        return all(str(section.get("editor_note") or "").strip() for section in groups)
+    if len(sections) == 1 and sections[0].get("kind") == "plain":
+        return bool(
+            str(layout.get("editor_note") or edition.get("editor_note") or "").strip()
+        )
+    return _edition_has_editor_notes(edition)
+
+
 def _edition_has_layout_sections(edition: dict[str, Any]) -> bool:
     layout = edition.get("layout") or {}
     return bool(layout.get("sections"))
@@ -141,7 +154,8 @@ def enrich_stored_edition(
 
     has_layout = _edition_has_layout_sections(edition)
     has_notes = _edition_has_editor_notes(edition)
-    if has_layout and has_notes:
+    notes_complete = _edition_notes_complete(edition)
+    if has_layout and notes_complete:
         return edition, False
 
     writer = _note_writer_arg(note_writer=note_writer)
@@ -164,11 +178,15 @@ def enrich_stored_edition(
         updated["layout"] = layout
         updated["groups"] = layout.get("groups") or []
         updated["editor_note"] = layout.get("editor_note") or ""
-    elif not has_notes:
+    elif not notes_complete:
         layout = dict(edition.get("layout") or {})
         sections, edition_note = apply_layout_notes(
             list(layout.get("sections") or []), note_writer=writer
         )
+        if not edition_note:
+            edition_note = str(
+                layout.get("editor_note") or edition.get("editor_note") or ""
+            ).strip()
         layout["sections"] = sections
         layout["editor_note"] = edition_note
         updated["layout"] = layout

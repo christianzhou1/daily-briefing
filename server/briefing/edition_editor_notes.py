@@ -7,12 +7,14 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from typing import Any, Callable
 
 from briefing.edition_groups import (
     STOPWORDS,
     _claim_supported,
     _ground_tokens,
+    _stem,
     tokenize,
 )
 
@@ -41,14 +43,63 @@ EDITOR_NOTE_GLUE = frozenset(
     stays stay staying open opened opens posts posted post await awaits awaiting
     reports report reported reporting says
     holiday holidays year years day days month months season seasons
+    ask asks asked asking whether plus put puts share shares shared sharing
+    under add adds added look looks looking
+    isn't aren't wasn't weren't hasn't haven't hadn't doesn't don't didn't
+    can't cannot couldn't shouldn't won't wouldn't
   """.split()
 )
+
+APOSTROPHE_RE = re.compile(r"[\u2018\u2019\u201B\u2032`]")
+
+
+def _normalize_apostrophes(text: str) -> str:
+    return APOSTROPHE_RE.sub("'", text or "")
+
+
+def _expand_ground(ground: set[str]) -> set[str]:
+    expanded = set(ground)
+    for token in list(ground):
+        if "'" not in token:
+            continue
+        expanded.add(token.replace("'", ""))
+        for part in token.split("'"):
+            if len(part) >= 3 and part not in STOPWORDS:
+                expanded.add(part)
+    return expanded
+
+
+def _editor_stem(word: str) -> str:
+    stemmed = _stem(word)
+    if stemmed != word:
+        return stemmed
+    for suffix in ("ing", "ed", "es", "s"):
+        if word.endswith(suffix) and len(word) - len(suffix) >= 3:
+            return word[: -len(suffix)]
+    return word
 
 
 def _editor_claim_supported(token: str, ground: set[str]) -> bool:
     if _claim_supported(token, ground):
         return True
     if token in EDITOR_NOTE_GLUE or token in STOPWORDS:
+        return True
+    if "'" in token:
+        compact = token.replace("'", "")
+        if compact in ground or compact in EDITOR_NOTE_GLUE:
+            return True
+        parts = [part for part in token.split("'") if part]
+        if parts and all(
+            part in ground or part in EDITOR_NOTE_GLUE or part in STOPWORDS or len(part) < 3
+            for part in parts
+        ):
+            return True
+    stemmed = _editor_stem(token)
+    if stemmed != token and (
+        stemmed in ground
+        or stemmed in EDITOR_NOTE_GLUE
+        or any(_editor_stem(word) == stemmed for word in ground)
+    ):
         return True
     for word in ground:
         if len(word) >= 4 and (
@@ -61,9 +112,10 @@ def _editor_claim_supported(token: str, ground: set[str]) -> bool:
 def _editor_unsupported_claims(
     text: str, ground: set[str], allowed_ids: set[str]
 ) -> list[str]:
-    cleaned = text or ""
+    cleaned = _normalize_apostrophes(text)
     for item_id in allowed_ids:
         cleaned = cleaned.replace(item_id, " ")
+    ground = _expand_ground({_normalize_apostrophes(token) for token in ground})
     bad = []
     for token in tokenize(cleaned):
         if not _editor_claim_supported(token, ground):
@@ -144,8 +196,9 @@ def default_note_writer() -> NoteWriterFn | None:
             "Return JSON only: {\"editor_note\": \"...\", \"cited_ids\": [\"id\", ...]}. "
             "editor_note must be readable morning prose under 220 characters. "
             "Do not put raw item ids in editor_note; put ids only in cited_ids. "
-            "Use only facts supported by the item titles and excerpts you receive; "
-            "reuse their wording where you can and do not invent new events, places, or dates."
+            "Reuse names and wording from the titles, excerpts, and source names. "
+            "Copy short phrases from those fields when you can. "
+            "Do not introduce people, places, events, or nouns those fields do not already use."
         )
         user = json.dumps(payload, ensure_ascii=True)
         return complete_json(system=system, user=user, api_key=key)
@@ -165,14 +218,30 @@ def try_editor_note(
     chosen = default_note_writer() if note_writer is None else note_writer
     if chosen is None:
         return ""
-    try:
-        raw = chosen(payload)
-    except Exception:
+
+    def _attempt(request: dict[str, Any]) -> tuple[str, list[str], list[str]]:
+        try:
+            raw = chosen(request)
+        except Exception:
+            return "", [], ["editor note writer failed"]
+        if not isinstance(raw, dict):
+            return "", [], ["editor note writer failed"]
+        note = str(raw.get("editor_note") or "").strip()
+        cited_ids = list(raw.get("cited_ids") or [])
+        return note, cited_ids, validate_editor_note(note, cited_ids, items)
+
+    note, cited_ids, errors = _attempt(payload)
+    if not errors:
+        return note
+    if errors == ["editor note writer failed"]:
         return ""
-    if not isinstance(raw, dict):
-        return ""
-    note = str(raw.get("editor_note") or "").strip()
-    cited_ids = list(raw.get("cited_ids") or [])
-    if validate_editor_note(note, cited_ids, items):
+    retry_payload = dict(payload)
+    retry_payload["rewrite"] = (
+        "The previous note was rejected: "
+        + "; ".join(errors)
+        + ". Rewrite using only wording from the item titles, excerpts, and source names."
+    )
+    note, cited_ids, errors = _attempt(retry_payload)
+    if errors:
         return ""
     return note

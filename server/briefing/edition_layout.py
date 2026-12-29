@@ -179,13 +179,17 @@ def apply_layout_notes(
     for section in sections:
         row = dict(section)
         if row.get("kind") == "group":
-            items = row.get("items") or []
-            note = try_editor_note(
-                group_note_payload(str(row["id"]), items),
-                items,
-                note_writer=note_writer,
-            )
-            row["editor_note"] = note
+            existing = str(row.get("editor_note") or "").strip()
+            if existing:
+                row["editor_note"] = existing
+            else:
+                items = row.get("items") or []
+                note = try_editor_note(
+                    group_note_payload(str(row["id"]), items),
+                    items,
+                    note_writer=note_writer,
+                )
+                row["editor_note"] = note
         updated.append(row)
 
     if all_plain:

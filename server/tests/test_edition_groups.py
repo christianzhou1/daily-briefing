@@ -450,6 +450,78 @@ def test_editor_note_rejects_invented_fact():
     )
 
 
+def test_editor_note_accepts_readable_live_style_prose():
+    song_items = [
+        _item(
+            "song-a",
+            title="she says charli xcx stole her songs. it's not quite adding up.",
+            source="dangelo",
+            source_title="D'Angelo",
+            excerpt="sky ferreira, wuthering heights, chains of love, etc.",
+            kind="video",
+        ),
+        _item(
+            "song-b",
+            title="My Writers' Top Albums of 2026",
+            source="fantano",
+            source_title="fantano",
+            excerpt=(
+                "The full list: https://theneedledrop.com/the-tnd-writers-top-30-albums-of-2026/ "
+                "Their songs list: https://theneedledrop.com/the-tnd-writers-top-20-songs-of-2026 "
+                "Their honorable mentions list: https://theneedledrop.com/tnd-writers-honorable-mentions-of-2026/"
+            ),
+            kind="video",
+        ),
+    ]
+    song_note = (
+        "D\u2019Angelo asks whether Charli XCX stole songs. "
+        "Fantano shares his writers\u2019 top albums of 2026, plus their top songs "
+        "and honorable mentions."
+    )
+    assert not validate_editor_note(song_note, ["song-a", "song-b"], song_items)
+    assert not validate_editor_note(
+        "D\u2019Angelo looks at why Charli XCX stole songs; it isn't quite adding up.",
+        ["song-a"],
+        song_items,
+    )
+
+    cuba_items = [
+        _item(
+            "cuba-live-b",
+            title="China\u2019s Economic Support to Cuba Faces Test After US Strikes",
+            source="bloomberg",
+            source_title="Bloomberg Markets",
+            excerpt=(
+                "Cuba\u2019s economy has been crippled by decades of US sanctions and a "
+                "recent oil embargo, but one country has helped cushion the blow: China."
+            ),
+        ),
+        _item(
+            "cuba-live-g",
+            title="UK \u2018can\u2019t support\u2019 US strikes against Cuba, Ed Miliband says",
+            source="guardian",
+            source_title="The Guardian",
+            excerpt=(
+                "Foreign secretary says he has not seen evidence to \u2018justify this "
+                "military action in international law\u2019"
+            ),
+        ),
+    ]
+    cuba_note = (
+        "US strikes put China\u2019s economic support to Cuba to the test. "
+        "The UK says it can\u2019t support the strikes and has seen no evidence "
+        "to justify them under international law."
+    )
+    assert not validate_editor_note(
+        cuba_note, ["cuba-live-b", "cuba-live-g"], cuba_items
+    )
+    assert validate_editor_note(
+        "Aliens landed on the island overnight.",
+        ["cuba-live-g"],
+        cuba_items,
+    )
+
+
 def test_stored_edition_keeps_slate_and_gains_layout_once(tmp_path: Path):
     store = _store(tmp_path)
     _seed_grouping_store(store)
@@ -493,6 +565,51 @@ def test_stored_edition_keeps_slate_and_gains_layout_once(tmp_path: Path):
     )
     assert third_cuba.get("editor_note") == cuba_group.get("editor_note")
     assert [item["id"] for item in third["items"]] == slate_ids
+
+
+def test_stored_edition_fills_missing_group_notes(tmp_path: Path):
+    store = _store(tmp_path)
+    _seed_grouping_store(store)
+    first = build_edition(store, edition_date="2026-12-29", namer=False, note_writer=False)
+    layout = dict(first["layout"])
+    sections = []
+    kept = ""
+    for section in layout.get("sections") or []:
+        row = dict(section)
+        if row.get("kind") == "group" and not kept:
+            kept = "Officials said Cuba restored nationwide power after the blackout."
+            row["editor_note"] = kept
+        elif row.get("kind") == "group":
+            row["editor_note"] = ""
+        sections.append(row)
+    layout["sections"] = sections
+    first = dict(first)
+    first["layout"] = layout
+    store.data["editions"]["2026-12-29"] = first
+    store.save()
+
+    def writer(payload):
+        ids = [item["id"] for item in payload.get("items") or []]
+        if "cuba-g" in ids or "cuba-b" in ids:
+            return {
+                "editor_note": "Different Cuba note about harbor repairs.",
+                "cited_ids": ids,
+            }
+        return {
+            "editor_note": "Harbor repairs start after the holiday.",
+            "cited_ids": ids,
+        }
+
+    again = build_edition(store, edition_date="2026-12-29", note_writer=writer)
+    groups = [
+        section
+        for section in again["layout"]["sections"]
+        if section.get("kind") == "group"
+    ]
+    notes = [section.get("editor_note") for section in groups]
+    assert kept in notes
+    assert all(notes)
+    assert "Different Cuba note" not in " ".join(notes)
 
 
 def test_stored_edition_without_layout_keeps_items(tmp_path: Path):
