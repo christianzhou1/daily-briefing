@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from briefing.calendar_sync import calendar_events_for
+from briefing.demo_history import apply_demo_history
 from briefing.edition import build_edition, edition_date_now
 from briefing.ingest.pipeline import FetchFn, ingest_subscriptions
 from briefing.push import due_reminders, notify_edition_ready
@@ -23,6 +24,7 @@ def run_morning(
     if fetch is not None:
         ingest_kwargs["fetch"] = fetch
     ingest = ingest_subscriptions(store, **ingest_kwargs)
+    apply_demo_history(store)
     existing = store.data["editions"].get(edition_date)
     if rebuild or (existing and not existing.get("items") and store.data["items"]):
         store.data["editions"].pop(edition_date, None)

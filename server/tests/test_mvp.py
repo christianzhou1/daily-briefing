@@ -195,6 +195,8 @@ def test_demo_seed_uses_catalog_and_top_youtube(tmp_path: Path):
     for channel in DEMO_YOUTUBE:
         assert channel["title"] in titles
     assert all(row.get("type") in {"rss", "youtube"} for row in store.subscriptions())
+    assert store.data.get("demo") is True
+    assert store.data.get("demo_history_applied") is False
 
 
 def _seed_four(store: StateStore) -> None:
