@@ -507,7 +507,11 @@
       }
       for (const group of edition.groups || []) {
         const wrap = document.createElement("div");
-        wrap.innerHTML = `<h3>${escapeHtml(group.label)}</h3>`;
+        wrap.className = "story-group";
+        const cited = group.cited_line
+          ? `<p class="muted cited-line">${escapeHtml(group.cited_line)}</p>`
+          : "";
+        wrap.innerHTML = `<h3>${escapeHtml(group.label || "")}</h3>${cited}`;
         for (const item of group.items || []) {
           wrap.appendChild(itemCard(item, `<button data-skip="${item.id}">Skip</button><button class="secondary" data-save="${item.id}">Save</button><button class="secondary" data-read="${item.id}">Mark read</button>`));
         }

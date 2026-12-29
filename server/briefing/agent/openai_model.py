@@ -92,6 +92,76 @@ def _chat_messages_to_responses_input(
     return items
 
 
+def complete_json(
+    *,
+    system: str,
+    user: str,
+    api_key: str | None = None,
+    model: str | None = None,
+    temperature: float = 0.2,
+) -> dict[str, Any]:
+    """One JSON object from the existing OpenAI client. Used to name edition groups.
+
+    The morning reader stays stdlib unless a key is set. This helper is the
+    same local extra as the curator path; callers must catch failures and fall
+    back rather than block the edition.
+    """
+    try:
+        load_env()
+    except RuntimeError:
+        # A process key is enough. Missing python-dotenv must not block fallback.
+        pass
+    try:
+        from openai import APIConnectionError, APIStatusError, OpenAI, RateLimitError
+    except ImportError as exc:
+        raise RuntimeError(
+            'Install the local extra: pip install -e ".[local]"'
+        ) from exc
+
+    client = OpenAI(api_key=api_key or os.environ.get("OPENAI_API_KEY"))
+    model_id = _clean_model_id(model or os.environ.get("CURATOR_MODEL"))
+    try:
+        if _uses_responses_api(model_id):
+            resp = client.responses.create(
+                model=model_id,
+                input=[
+                    {"role": "developer", "content": system},
+                    {"role": "user", "content": user},
+                ],
+            )
+            parts: list[str] = []
+            for item in resp.output or []:
+                if getattr(item, "type", None) != "message":
+                    continue
+                for part in getattr(item, "content", None) or []:
+                    text = getattr(part, "text", None)
+                    if text:
+                        parts.append(text)
+            raw = "\n".join(parts)
+        else:
+            resp = client.chat.completions.create(
+                model=model_id,
+                messages=[
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": user},
+                ],
+                temperature=temperature,
+                response_format={"type": "json_object"},
+            )
+            raw = resp.choices[0].message.content or ""
+    except (RateLimitError, APIConnectionError, APIStatusError) as exc:
+        raise ModelError(str(exc)) from exc
+
+    text = (raw or "").strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```(?:json)?\s*", "", text)
+        text = re.sub(r"\s*```$", "", text)
+    parsed = json.loads(text)
+    if not isinstance(parsed, dict):
+        raise ModelError("model did not return a JSON object")
+    return parsed
+
+
 def make_openai_model_fn(
     *,
     model: str | None = None,
