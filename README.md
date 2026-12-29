@@ -25,7 +25,3 @@ See milestones in the note. Short version:
 4. [ ] Ingest + snapshot
 5. [ ] API Gateway `GET /edition/today`
 6. [ ] Android pull
-
-## Teach mode
-
-You implement; the agent critiques. Do not ask for a full pasted solution until you have an attempt (or you are stuck after trying).
