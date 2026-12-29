@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable
 from typing import Any
 
@@ -26,7 +27,11 @@ def ingest_subscriptions(
         try:
             if source.get("type") == "youtube":
                 if fetch is fetch_text:
-                    rows = fetch_uploads(source["channel_id"], source)
+                    rows = fetch_uploads(
+                        source["channel_id"],
+                        source,
+                        api_key=os.environ.get("YOUTUBE_API_KEY"),
+                    )
                 else:
                     xml_text = fetch(source["url"])
                     rows = fetch_uploads(source["channel_id"], source, xml_text=xml_text)
