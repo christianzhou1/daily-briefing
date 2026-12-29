@@ -3,13 +3,14 @@ from __future__ import annotations
 from pathlib import Path
 
 from briefing.edition import build_edition, group_items, pick_reader_slate
+from briefing.edition_editor_notes import validate_editor_note
 from briefing.edition_groups import (
     naming_payload,
     same_story,
     validate_named_groups,
 )
+from briefing.edition_layout import build_edition_layout, layout_slate_item_ids
 from briefing.edition_topic_groups import (
-    OTHER_LABEL,
     collect_topic_stats,
     group_slate_by_topic_volume,
     is_topic_heading,
@@ -128,12 +129,43 @@ HISTORY_PACK = [
 ]
 
 
-def test_repeated_recent_topic_on_slate_becomes_group():
+def test_repeated_topic_without_shared_story_becomes_topic_group():
+    harbor_a = _item(
+        "h1",
+        title="Harbor wall inspection scheduled",
+        source="articles",
+        source_title="Demo Articles",
+        excerpt="Crews scheduled a harbor wall inspection.",
+    )
+    harbor_b = _item(
+        "h2",
+        title="Ferry timetable posted for harbor dock",
+        source="news",
+        source_title="Demo Newsletter",
+        excerpt="The harbor ferry timetable is posted for winter.",
+        kind="newsletter",
+    )
+    assert same_story(harbor_a, harbor_b) is False
+    history = [harbor_a, harbor_b, harbor_a, harbor_b]
+    layout = group_items([harbor_a, harbor_b], recent_items=history, namer=False)
+    topic_group = next(
+        section
+        for section in layout["sections"]
+        if section.get("kind") == "group" and section.get("grouping") == "topic"
+    )
+    assert set(topic_group["item_ids"]) == {"h1", "h2"}
+
+
+def test_shared_story_pair_becomes_one_group():
     slate = [CUBA_GUARDIAN, CUBA_BLOOMBERG, SINGLETON]
-    groups = group_items(slate, recent_items=HISTORY_PACK, namer=False)
-    shared = next(g for g in groups if set(g["item_ids"]) >= {"cuba-g", "cuba-b"})
+    layout = group_items(slate, recent_items=HISTORY_PACK, namer=False)
+    shared = next(
+        section
+        for section in layout["sections"]
+        if section.get("kind") == "group" and set(section["item_ids"]) >= {"cuba-g", "cuba-b"}
+    )
     assert len(shared["items"]) >= 2
-    assert shared["naming"] == "topic"
+    assert shared["grouping"] == "story"
 
 
 def test_generic_leftover_word_does_not_become_heading():
@@ -171,18 +203,24 @@ def test_source_name_does_not_become_heading(tmp_path: Path):
     assert "bloomberg" not in stats
 
 
-def test_unmatched_slate_item_stays_visible_in_other():
+def test_leftover_items_stay_visible_without_other_heading():
     slate = [SINGLETON, PAYWALLED, YOUTUBE]
-    groups = group_items(slate, recent_items=[SINGLETON], namer=False)
-    other = next(g for g in groups if g["label"] == OTHER_LABEL)
-    ids = {item_id for item_id in other["item_ids"]}
-    assert ids >= {"paywall", "yt-studio"}
+    layout = group_items(slate, recent_items=[SINGLETON], namer=False)
+    labels = [section.get("label") for section in layout["sections"] if section.get("kind") == "group"]
+    assert "Other" not in labels
+    plain_ids = {
+        item["id"]
+        for section in layout["sections"]
+        if section.get("kind") == "plain"
+        for item in section.get("items") or []
+    }
+    assert plain_ids >= {"paywall", "yt-studio", "harbor"}
 
 
-def test_every_slate_item_appears_in_exactly_one_group():
+def test_every_slate_item_appears_exactly_once_in_layout():
     items = [CUBA_GUARDIAN, LIBRARY_HOURS, CUBA_BLOOMBERG, WEEKLY_NOTE, SINGLETON, PAYWALLED, YOUTUBE]
-    groups = group_items(items, recent_items=HISTORY_PACK, namer=False)
-    seen = [item_id for group in groups for item_id in group["item_ids"]]
+    layout = group_items(items, recent_items=HISTORY_PACK, namer=False)
+    seen = layout_slate_item_ids(layout)
     assert sorted(seen) == sorted(item["id"] for item in items)
     assert len(seen) == len(set(seen))
 
@@ -197,9 +235,9 @@ def test_paywalled_and_youtube_visible_without_fetch(monkeypatch):
 
     monkeypatch.setattr("urllib.request.urlopen", boom)
     slate = [PAYWALLED, YOUTUBE]
-    groups = group_items(slate, recent_items=[], namer=False)
-    assert len(groups) == 1 and groups[0]["label"] == OTHER_LABEL
-    assert {item["id"] for group in groups for item in group["items"]} == {"paywall", "yt-studio"}
+    layout = group_items(slate, recent_items=[], namer=False)
+    assert len(layout["sections"]) == 1 and layout["sections"][0]["kind"] == "plain"
+    assert {item["id"] for item in layout["sections"][0]["items"]} == {"paywall", "yt-studio"}
 
 
 def _seed_grouping_store(store: StateStore) -> None:
@@ -214,32 +252,33 @@ def _seed_grouping_store(store: StateStore) -> None:
     store.save()
 
 
-def test_edition_persists_topic_groups_and_reload_keeps_labels(tmp_path: Path):
+def test_edition_persists_layout_and_reload_keeps_sections(tmp_path: Path):
     store = _store(tmp_path)
     _seed_grouping_store(store)
     edition = build_edition(store, edition_date="2026-12-29", namer=False)
-    labels = [group["label"] for group in edition["groups"]]
-    ids = [[item["id"] for item in group["items"]] for group in edition["groups"]]
-    shared = next(group for group in edition["groups"] if set(group["item_ids"]) >= {"cuba-g", "cuba-b"})
+    layout = edition["layout"]
+    sections = layout["sections"]
+    shared = next(
+        section
+        for section in sections
+        if section.get("kind") == "group" and set(section["item_ids"]) >= {"cuba-g", "cuba-b"}
+    )
     assert {cite["source"] for cite in shared["citations"]} >= {"The Guardian", "Bloomberg Markets"}
     reloaded = StateStore(store.path)
     again = build_edition(reloaded, edition_date="2026-12-29", namer=False)
-    assert [group["label"] for group in again["groups"]] == labels
-    assert [[item["id"] for item in group["items"]] for group in again["groups"]] == ids
+    assert again["layout"]["sections"] == sections
+    assert again["layout"].get("editor_note") == layout.get("editor_note")
 
 
-def test_no_key_builds_grouped_edition(tmp_path: Path, monkeypatch):
+def test_no_key_builds_edition_without_notes(tmp_path: Path, monkeypatch):
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     store = _store(tmp_path)
     _seed_grouping_store(store)
     edition = build_edition(store, edition_date="2026-12-29")
-    assert edition["groups"]
-    assert all(group["label"] for group in edition["groups"])
-    assert all(group.get("naming") == "topic" for group in edition["groups"])
-    slate_ids = [item["id"] for item in edition["items"]]
-    grouped = [item_id for group in edition["groups"] for item_id in group["item_ids"]]
-    assert set(grouped) == set(slate_ids)
-    assert len(grouped) == len(set(grouped))
+    assert edition["layout"]["sections"]
+    assert not edition.get("editor_note")
+    assert all(not section.get("editor_note") for section in edition["layout"]["sections"])
+    assert set(layout_slate_item_ids(edition["layout"])) == {item["id"] for item in edition["items"]}
 
 
 def test_topic_labels_are_readable():
@@ -343,9 +382,67 @@ def test_skip_save_and_catch_up_still_work(tmp_path: Path):
     assert all(row["source_id"] for row in edition["catch_up"])
 
 
-def test_group_slate_by_topic_volume_uses_store_window(tmp_path: Path):
+def test_layout_uses_store_window_for_topics(tmp_path: Path):
     store = _store(tmp_path)
     _seed_grouping_store(store)
+    slate = [CUBA_GUARDIAN, CUBA_BLOOMBERG]
+    layout = build_edition_layout(slate, store=store, edition_date="2026-12-29", note_writer=False)
+    merged = next(
+        section
+        for section in layout["sections"]
+        if section.get("kind") == "group" and set(section["item_ids"]) >= {"cuba-g", "cuba-b"}
+    )
+    assert set(merged["item_ids"]) == {"cuba-g", "cuba-b"}
+
+
+def test_small_pool_all_singletons_renders_plain_list():
+    slate = [SINGLETON, PAYWALLED, YOUTUBE]
+    layout = group_items(slate, recent_items=[], namer=False)
+    assert len(layout["sections"]) == 1
+    assert layout["sections"][0]["kind"] == "plain"
+    assert len(layout["sections"][0]["items"]) == len(slate)
+
+
+def test_injected_note_writer_adds_cited_edition_note():
+    slate = [SINGLETON, PAYWALLED, YOUTUBE]
+
+    def writer(_payload):
+        return {
+            "editor_note": (
+                f"Harbor repairs start after the holiday ({SINGLETON['id']}); "
+                f"markets wait on a closed briefing ({PAYWALLED['id']})."
+            ),
+            "cited_ids": [SINGLETON["id"], PAYWALLED["id"]],
+        }
+
+    layout = group_items(slate, recent_items=[], note_writer=writer)
+    assert layout["editor_note"]
+    assert "harbor" in layout["editor_note"]
+
+
+def test_bad_note_falls_back_to_empty():
+    slate = [SINGLETON]
+
+    def writer(_payload):
+        return {
+            "editor_note": "Aliens landed in the harbor overnight.",
+            "cited_ids": ["harbor"],
+        }
+
+    layout = group_items(slate, recent_items=[], note_writer=writer)
+    assert not layout["editor_note"]
+
+
+def test_group_note_writer_validates_citations():
+    items = [CUBA_GUARDIAN, CUBA_BLOOMBERG]
+    note = "Cuba restored power (cuba-g, cuba-b)."
+    errors = validate_editor_note(note, ["cuba-g", "cuba-b"], items)
+    assert not errors
+    assert validate_editor_note("Aliens in Havana (cuba-g)", ["cuba-g"], items)
+
+
+def test_topic_volume_legacy_helper_still_clusters_pair():
+    store = _store(Path("/tmp/unused-topic-legacy"))
     slate = [CUBA_GUARDIAN, CUBA_BLOOMBERG]
     groups = group_slate_by_topic_volume(slate, store=store, edition_date="2026-12-29")
     merged = next(g for g in groups if set(g["item_ids"]) >= {"cuba-g", "cuba-b"})

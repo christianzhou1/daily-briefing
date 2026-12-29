@@ -101,6 +101,15 @@ def _edition_with_live_states(store: StateStore, edition: dict[str, Any]) -> dic
         {**group, "items": [live(item) for item in group.get("items") or []]}
         for group in edition.get("groups") or []
     ]
+    layout = edition.get("layout")
+    if isinstance(layout, dict):
+        sections = []
+        for section in layout.get("sections") or []:
+            row = dict(section)
+            if row.get("items"):
+                row["items"] = [live(item) for item in row["items"]]
+            sections.append(row)
+        edition["layout"] = {**layout, "sections": sections}
     return edition
 
 

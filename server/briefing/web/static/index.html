@@ -41,6 +41,9 @@
     .state-picks { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 12px; }
     .state-picks button { background: #fff; color: var(--ink); }
     .state-picks button.selected { background: var(--ink); color: #fff; }
+    .editor-note { font-style: italic; margin: 10px 0 14px; }
+    .story-group h3 { margin: 18px 0 6px; }
+    .plain-slate .card:first-child { margin-top: 0; }
   </style>
 </head>
 <body>
@@ -500,22 +503,56 @@
         return;
       }
       box.innerHTML = `<p><strong>${escapeHtml(edition.theme || "")}</strong></p><p>${escapeHtml(edition.gist || "")}</p>`;
+      const editionNote = (edition.layout && edition.layout.editor_note) || edition.editor_note || "";
+      if (editionNote) {
+        const note = document.createElement("p");
+        note.className = "muted editor-note";
+        note.textContent = editionNote;
+        box.appendChild(note);
+      }
       if (edition.catch_up && edition.catch_up.length) {
         const catchBox = document.createElement("div");
         catchBox.innerHTML = "<h3>Catch-up</h3>" + edition.catch_up.map((row) => `<p>${escapeHtml(row.line)}</p>`).join("");
         box.appendChild(catchBox);
       }
-      for (const group of edition.groups || []) {
-        const wrap = document.createElement("div");
-        wrap.className = "story-group";
-        const cited = group.cited_line
-          ? `<p class="muted cited-line">${escapeHtml(group.cited_line)}</p>`
-          : "";
-        wrap.innerHTML = `<h3>${escapeHtml(group.label || "")}</h3>${cited}`;
-        for (const item of group.items || []) {
-          wrap.appendChild(itemCard(item, `<button data-skip="${item.id}">Skip</button><button class="secondary" data-save="${item.id}">Save</button><button class="secondary" data-read="${item.id}">Mark read</button>`));
+      const itemActions = (item) =>
+        `<button data-skip="${item.id}">Skip</button><button class="secondary" data-save="${item.id}">Save</button><button class="secondary" data-read="${item.id}">Mark read</button>`;
+      const sections = (edition.layout && edition.layout.sections) || null;
+      if (sections && sections.length) {
+        for (const section of sections) {
+          if (section.kind === "plain") {
+            const wrap = document.createElement("div");
+            wrap.className = "plain-slate";
+            for (const item of section.items || []) {
+              wrap.appendChild(itemCard(item, itemActions(item)));
+            }
+            box.appendChild(wrap);
+          } else if (section.kind === "group") {
+            const wrap = document.createElement("div");
+            wrap.className = "story-group";
+            const groupNote = section.editor_note
+              ? `<p class="muted editor-note">${escapeHtml(section.editor_note)}</p>`
+              : "";
+            wrap.innerHTML = `<h3>${escapeHtml(section.label || "")}</h3>${groupNote}`;
+            for (const item of section.items || []) {
+              wrap.appendChild(itemCard(item, itemActions(item)));
+            }
+            box.appendChild(wrap);
+          }
         }
-        box.appendChild(wrap);
+      } else {
+        for (const group of edition.groups || []) {
+          const wrap = document.createElement("div");
+          wrap.className = "story-group";
+          const cited = group.cited_line
+            ? `<p class="muted cited-line">${escapeHtml(group.cited_line)}</p>`
+            : "";
+          wrap.innerHTML = `<h3>${escapeHtml(group.label || "")}</h3>${cited}`;
+          for (const item of group.items || []) {
+            wrap.appendChild(itemCard(item, itemActions(item)));
+          }
+          box.appendChild(wrap);
+        }
       }
       if (edition.citations && edition.citations.length) {
         const cites = document.createElement("div");

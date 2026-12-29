@@ -1,9 +1,8 @@
-"""Build a finite grouped morning edition from unseen items.
+"""Build a finite morning edition from unseen items.
 
-The reader picks a finite newest-first slate, then groups those items by
-recent topic volume from stored history, cites them, and adds a one-line
-catch-up for sources that
-still have unseen items off the slate.
+The reader picks a finite newest-first slate, lays out plain cards and real
+multi-item groups, optionally adds short editor's notes, cites the slate, and
+adds per-source catch-up for items not on the slate.
 """
 
 from __future__ import annotations
@@ -15,7 +14,7 @@ from zoneinfo import ZoneInfo
 
 from briefing.coming_up import coming_up_from_items, parse_today
 from briefing.config import CuratorConfig
-from briefing.edition_topic_groups import group_slate_by_topic_volume
+from briefing.edition_layout import build_edition_layout
 from briefing.repo.state import StateStore
 from briefing.skip_memory import candidate_items
 
@@ -27,6 +26,16 @@ def edition_date_now(now: datetime | None = None) -> str:
     return current.date().isoformat()
 
 
+def _note_writer_arg(*, namer: Any = None, note_writer: Any = None) -> Any:
+    if note_writer is not None:
+        return note_writer
+    if namer is False:
+        return False
+    if callable(namer):
+        return namer
+    return None
+
+
 def group_items(
     items: list[dict[str, Any]],
     *,
@@ -34,14 +43,15 @@ def group_items(
     edition_date: str | None = None,
     recent_items: list[dict[str, Any]] | None = None,
     namer: Any = None,
-) -> list[dict[str, Any]]:
-    """Group a picked slate by recent topic volume. Slate selection runs first."""
-    return group_slate_by_topic_volume(
+    note_writer: Any = None,
+) -> dict[str, Any]:
+    """Lay out a picked slate into sections and headed groups. Selection runs first."""
+    return build_edition_layout(
         items,
         store=store,
         edition_date=edition_date,
         recent_items=recent_items,
-        namer=namer,
+        note_writer=_note_writer_arg(namer=namer, note_writer=note_writer),
     )
 
 
@@ -155,11 +165,12 @@ def build_edition(
     edition_date: str | None = None,
     calendar_events: list[dict[str, Any]] | None = None,
     namer: Any = None,
+    note_writer: Any = None,
 ) -> dict[str, Any]:
     edition_date = edition_date or edition_date_now()
     existing = store.data["editions"].get(edition_date)
     if existing:
-        # Reload keeps the stored groups and names. Naming runs once per date.
+        # Reload keeps the stored layout and notes. Layout runs once per date.
         return existing
 
     candidates = candidate_items(store)
@@ -199,17 +210,21 @@ def build_edition(
     events = calendar_events if calendar_events is not None else list(store.data.get("calendar_events") or [])
     coming = attach_calendar(coming, events)
 
+    layout = group_items(
+        slate,
+        store=store,
+        edition_date=edition_date,
+        namer=namer,
+        note_writer=note_writer,
+    )
     edition = {
         "edition_date": edition_date,
         "status": "ready",
         "theme": theme,
         "gist": gist,
-        "groups": group_items(
-            slate,
-            store=store,
-            edition_date=edition_date,
-            namer=namer,
-        ),
+        "layout": layout,
+        "groups": layout.get("groups") or [],
+        "editor_note": layout.get("editor_note") or "",
         "items": slate,
         "citations": cite_items(slate),
         "catch_up": catch_up,
