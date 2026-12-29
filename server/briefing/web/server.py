@@ -36,6 +36,9 @@ from briefing.subscriptions import add_catalog_source, add_rss_feed, add_youtube
 WEB_DIR = Path(__file__).resolve().parent
 STATIC_DIR = WEB_DIR / "static"
 FIXTURE_DIR = WEB_DIR / "fixtures"
+# Client-side pages in static/index.html. The server returns the same shell for
+# each so a direct link or reload works. Keep in sync with PAGES in index.html.
+READER_PAGES = {"/", "/index.html", "/coming-up", "/saved", "/history", "/sources"}
 
 
 def seed_demo(store: StateStore, base_url: str) -> None:
@@ -149,7 +152,7 @@ def make_handler(app: ReaderApp):
             if path == "/favicon.ico":
                 self._send(204, b"", "image/x-icon")
                 return
-            if path in {"/", "/index.html"}:
+            if (path.rstrip("/") or "/") in READER_PAGES:
                 html = (STATIC_DIR / "index.html").read_bytes()
                 self._send(200, html, "text/html; charset=utf-8")
                 return
@@ -216,8 +219,9 @@ def make_handler(app: ReaderApp):
                     else:
                         app.store.data["youtube_token"] = token
                     app.store.save()
+                # Return to the page that holds the controls for this authorization.
                 self.send_response(302)
-                self.send_header("Location", "/")
+                self.send_header("Location", "/coming-up" if kind == "calendar" else "/sources")
                 self.end_headers()
                 return
             self._json(404, {"error": "not found"})

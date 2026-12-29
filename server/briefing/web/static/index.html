@@ -1,143 +1,406 @@
 <!DOCTYPE html>
+<!--
+  Morning reader. One static file serves every page: server.py returns this
+  shell for each path in PAGES, and the script shows the matching <section>.
+  All pages stay in the DOM and refresh together, so an action on one page
+  (Save on Today) is already reflected on the others (Saved, History).
+-->
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Morning edition</title>
+  <title>Daily Briefing</title>
   <style>
-    :root { color-scheme: light; --ink: #1c1917; --muted: #57534e; --line: #e7e5e4; --bg: #fafaf9; --card: #fff; --accent: #1d4ed8; }
+    :root {
+      color-scheme: light;
+      --ink: #1f1c18;
+      --body: #3d3832;
+      --muted: #6b645b;
+      --line: #e2dcd1;
+      --line-strong: #c9c1b3;
+      --bg: #faf7f1;
+      --panel: #f2ede3;
+      --card: #fffdf9;
+      --accent: #a23b1e;
+      --accent-soft: #f3e3da;
+      --good: #2f6b4a;
+      --serif: "Iowan Old Style", "Charter", "Bitstream Charter", Georgia, "Noto Serif", serif;
+      --sans: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      --shell: 1120px;
+    }
     * { box-sizing: border-box; }
-    body { margin: 0; font: 16px/1.45 Georgia, "Times New Roman", serif; color: var(--ink); background: var(--bg); }
-    header, main { max-width: 880px; margin: 0 auto; padding: 20px; }
-    header { display: flex; justify-content: space-between; gap: 16px; align-items: baseline; border-bottom: 1px solid var(--line); }
-    h1 { font-size: 1.6rem; margin: 0; }
-    h2 { font-size: 1.15rem; margin: 28px 0 10px; }
-    p, li { color: var(--ink); }
+    [hidden] { display: none !important; }
+    html { scroll-padding-top: 84px; }
+    body { margin: 0; font: 15px/1.55 var(--sans); color: var(--ink); background: var(--bg); -webkit-font-smoothing: antialiased; overflow-wrap: break-word; }
+    h1, h2, h3 { font-family: var(--serif); font-weight: 700; line-height: 1.2; letter-spacing: -0.01em; }
+    h1 { font-size: 2.5rem; margin: 0; }
+    h1:focus { outline: none; }
+    h2 { font-size: 1.45rem; margin: 0 0 12px; }
+    h3 { font-size: 1.3rem; margin: 0 0 10px; }
+    p { margin: 0 0 10px; }
     .muted { color: var(--muted); }
-    .row { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
-    input, select, button, textarea { font: inherit; }
-    input, select, textarea { padding: 6px 8px; border: 1px solid var(--line); background: #fff; }
-    button { padding: 6px 10px; border: 1px solid var(--ink); background: var(--ink); color: #fff; cursor: pointer; }
-    button.secondary { background: #fff; color: var(--ink); }
-    .card { background: var(--card); border: 1px solid var(--line); padding: 12px 14px; margin: 8px 0; }
-    .kind { font-size: 0.8rem; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
-    a { color: var(--accent); }
-    .error { color: #9f1239; }
-    nav a { margin-right: 12px; }
-    .history-block { margin: 18px 0 8px; }
-    .history-block h3 { font-size: 1.05rem; margin: 0 0 8px; }
-    .topic-picks { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 12px; }
-    .topic-picks button { background: #fff; color: var(--ink); }
-    .topic-picks button.selected { background: var(--ink); color: #fff; }
-    .bars { display: flex; align-items: flex-end; gap: 6px; min-height: 96px; padding: 8px 0 0; }
-    .bar-col { display: flex; flex-direction: column; align-items: center; width: 36px; }
-    .bar { width: 22px; background: var(--accent); min-height: 2px; }
-    .bar-label { font-size: 0.7rem; color: var(--muted); margin-top: 4px; writing-mode: vertical-rl; transform: rotate(180deg); height: 64px; }
-    table.history-table { width: 100%; border-collapse: collapse; font-size: 0.95rem; }
-    table.history-table th, table.history-table td { text-align: left; border-bottom: 1px solid var(--line); padding: 6px 8px 6px 0; vertical-align: top; }
-    .story-cites { margin: 6px 0 0; padding-left: 18px; }
-    .history-row { display: flex; justify-content: space-between; gap: 12px; padding: 7px 0; border-bottom: 1px solid var(--line); }
-    .history-row .meta { font-size: 0.85rem; color: var(--muted); }
-    .state-picks { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 12px; }
-    .state-picks button { background: #fff; color: var(--ink); }
-    .state-picks button.selected { background: var(--ink); color: #fff; }
-    .editor-note { font-style: italic; margin: 10px 0 14px; }
-    .story-group h3 { margin: 18px 0 6px; }
-    .plain-slate .card:first-child { margin-top: 0; }
-    .story-group + .uncategorized { margin-top: 28px; padding-top: 6px; border-top: 1px solid var(--line); }
-    .note-cites { font-size: 0.85rem; margin: -8px 0 12px; }
-    .report { margin: 10px 0 16px; padding-left: 14px; border-left: 3px solid var(--line); max-width: 72ch; }
-    .report p { margin: 0 0 10px; line-height: 1.6; }
+    a { color: var(--accent); text-underline-offset: 3px; text-decoration-thickness: 1px; }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+    /* Masthead and primary navigation */
+    .masthead { position: sticky; top: 0; z-index: 10; background: var(--bg); border-bottom: 1px solid var(--ink); }
+    .masthead-inner, main { max-width: var(--shell); margin: 0 auto; padding-left: 28px; padding-right: 28px; }
+    .masthead-inner { display: flex; align-items: stretch; justify-content: space-between; gap: 24px; }
+    .brand { display: flex; align-items: baseline; gap: 14px; padding: 14px 0; }
+    .brand a { font: 700 1.4rem/1.2 var(--serif); color: var(--ink); text-decoration: none; letter-spacing: -0.015em; white-space: nowrap; }
+    #today { font-size: 0.82rem; color: var(--muted); white-space: nowrap; }
+    .primary-nav { display: flex; gap: 4px; }
+    .primary-nav a { display: flex; align-items: center; gap: 6px; padding: 0 12px; color: var(--muted); text-decoration: none; font-weight: 500; font-size: 0.92rem; white-space: nowrap; border-bottom: 3px solid transparent; border-top: 3px solid transparent; }
+    .primary-nav a:hover { color: var(--ink); }
+    .primary-nav a[aria-current="page"] { color: var(--ink); border-bottom-color: var(--accent); }
+    .nav-count { font-size: 0.72rem; font-variant-numeric: tabular-nums; background: var(--panel); color: var(--muted); border-radius: 999px; padding: 0 7px; line-height: 18px; }
+    .nav-count:empty { display: none; }
+    main { padding-top: 28px; padding-bottom: 80px; }
+
+    .page-head { margin-bottom: 28px; }
+    .page-head p { color: var(--muted); margin: 10px 0 0; max-width: 68ch; }
+    .eyebrow { font: 600 0.72rem/1.4 var(--sans); letter-spacing: 0.1em; text-transform: uppercase; color: var(--accent); margin: 0 0 8px; }
+    .page-head .eyebrow { color: var(--accent); margin: 0 0 8px; }
+    .page-head .lede { font: 1.1rem/1.5 var(--serif); color: var(--body); }
+
+    /* Controls. Click handling reads event.target, so buttons hold plain text only. */
+    .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0; }
+    input, select, button, textarea { font: inherit; font-size: 0.9rem; }
+    input, select, textarea { padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: 4px; background: var(--card); color: var(--ink); min-width: 0; max-width: 100%; }
+    input, select { flex: 1 1 200px; }
+    select.compact { flex: 0 1 auto; }
+    textarea { width: 100%; resize: vertical; font-family: ui-monospace, "Cascadia Code", monospace; font-size: 0.82rem; }
+    button, .button { display: inline-block; padding: 8px 14px; border: 1px solid var(--ink); border-radius: 4px; background: var(--ink); color: #fff; font-size: 0.88rem; font-weight: 500; line-height: 1.3; cursor: pointer; text-decoration: none; }
+    button:hover { background: #3d3832; }
+    button:disabled { opacity: 0.6; cursor: progress; }
+    button.secondary, .button.secondary { background: transparent; color: var(--ink); border-color: var(--line-strong); }
+    button.secondary:hover, .button.secondary:hover { border-color: var(--ink); background: var(--card); }
+
+    /* Errors float above the page so they stay visible after scrolling. */
+    .error { position: fixed; z-index: 20; left: 50%; bottom: 20px; transform: translateX(-50%); width: max-content; max-width: min(640px, calc(100% - 32px)); margin: 0; padding: 10px 16px; background: #8f1d2c; color: #fff; border-radius: 6px; box-shadow: 0 6px 20px rgba(0,0,0,.18); cursor: pointer; }
+    .error:empty { display: none; }
+    .notice { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; background: var(--accent-soft); border-radius: 6px; padding: 8px 10px 8px 16px; margin-bottom: 12px; font-size: 0.9rem; }
+    #notices:not(:empty) { margin-bottom: 28px; }
+    .notice p { margin: 0; flex: 1 1 240px; color: var(--body); }
+    .notice button { padding: 5px 10px; font-size: 0.8rem; }
+
+    .empty { padding: 36px 24px; border: 1px dashed var(--line-strong); border-radius: 6px; text-align: center; color: var(--muted); }
+    .empty .row { justify-content: center; margin-bottom: 0; }
+    .split { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 56px; align-items: start; }
+    .rail { border-top: 2px solid var(--ink); padding-top: 14px; }
+    .rail h2, .rail h3 { font-size: 1.1rem; }
+    .toc-block.solo { display: none; }
+    .toc-block.solo + .rail-block { margin-top: 0; border-top: 0; padding-top: 0; }
+    .rail-block + .rail-block { margin-top: 28px; border-top: 1px solid var(--line); padding-top: 20px; }
+    .plain-list { list-style: none; margin: 0; padding: 0; }
+    .plain-list li { padding: 9px 0; border-bottom: 1px solid var(--line); }
+
+    /* Item cards */
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 16px 18px; margin: 0 0 12px; }
+    .kind { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 0.72rem; font-weight: 500; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); margin-bottom: 6px; }
+    .kind .source { color: var(--ink); font-weight: 650; }
+    .state { margin-left: auto; font-size: 0.7rem; letter-spacing: 0.04em; }
+    .kind .kind-name::before { content: "· "; }
+    .state[data-state="saved"] { color: var(--accent); }
+    .state[data-state="read"] { color: var(--good); }
+    .card-title { display: block; font: 700 1.1rem/1.3 var(--serif); }
+    .excerpt { margin: 8px 0 0; color: var(--body); font-size: 0.92rem; overflow-wrap: anywhere; }
+    .excerpt:empty { display: none; }
+    .card-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-top: 14px; }
+    .card-foot .row { margin: 0; gap: 6px; }
+    .card-foot button { padding: 5px 11px; font-size: 0.8rem; }
+    .open-link { font-size: 0.85rem; font-weight: 500; text-decoration: none; white-space: nowrap; }
+    .open-link:hover { text-decoration: underline; }
+    .card[data-state="skipped"] .card-title, .card[data-state="skipped"] .excerpt { opacity: 0.55; }
+
+    /* Today */
+    .story-group, .plain-slate { margin-bottom: 44px; }
+    .story-group h3 { font-size: 1.7rem; border-top: 2px solid var(--ink); padding-top: 14px; margin-bottom: 16px; }
+    .story-group + .uncategorized, .plain-slate:first-child { border-top: 2px solid var(--ink); padding-top: 22px; }
+    .editor-note, .cited-line { font: italic 1.05rem/1.6 var(--serif); margin: 0 0 16px; max-width: 68ch; }
+    .note-cites { font-size: 0.85rem; margin: -8px 0 16px; }
+    .report { margin: 0 0 24px; }
+    .report p { margin: 0 0 14px; font: 1.12rem/1.7 var(--serif); color: var(--ink); }
     .report p:last-child { margin-bottom: 0; }
-    .cite { font: 0.75rem/1 system-ui, sans-serif; white-space: nowrap; color: var(--muted); }
-    .cite a { text-decoration: none; }
+    .cite { font: 0.72rem/1 var(--sans); color: var(--muted); }
+    .cite a { white-space: nowrap; text-decoration: none; }
     .cite a:hover, .cite a:focus { text-decoration: underline; }
+    .toc li a { display: flex; justify-content: space-between; gap: 12px; color: var(--ink); text-decoration: none; font-size: 0.92rem; }
+    .toc li a:hover { color: var(--accent); }
+    .toc span { color: var(--muted); font-variant-numeric: tabular-nums; }
+    .catch-up p { font-size: 0.85rem; color: var(--body); margin: 0; padding: 7px 0; border-bottom: 1px solid var(--line); }
+    .citations { border-top: 1px solid var(--line-strong); padding-top: 20px; }
+    .citations h3 { font-size: 1.1rem; }
+    .citations ul { margin: 0; padding-left: 20px; font-size: 0.85rem; color: var(--muted); }
+    .citations li { margin-bottom: 6px; }
+
+    /* Coming Up */
+    .event { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 18px; padding: 20px 0; border-top: 1px solid var(--line); }
+    .event:first-child { border-top: 2px solid var(--ink); }
+    .date-tile { text-align: center; background: var(--panel); border-radius: 6px; padding: 8px 4px; align-self: start; line-height: 1.15; }
+    .date-tile .month { display: block; font-size: 0.7rem; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+    .date-tile .day { display: block; font: 700 1.6rem/1.2 var(--serif); }
+    .date-tile .year { display: block; font-size: 0.7rem; color: var(--muted); }
+    .event-meta { font-size: 0.85rem; color: var(--muted); margin: 6px 0 0; }
+    .event .on-cal { color: var(--good); font-weight: 500; }
+    .event .row { margin: 12px 0 0; }
+    .event button { padding: 6px 12px; font-size: 0.82rem; }
+    .stack { display: flex; flex-direction: column; gap: 8px; margin: 14px 0; }
+    .stack input { flex: none; width: 100%; }
+    #cal-list { font-size: 0.9rem; margin-top: 16px; }
+    .list-date { display: block; font-size: 0.78rem; color: var(--muted); }
+
+    /* Saved */
+    .saved-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: 16px; }
+    .saved-grid .state { display: none; }
+    .saved-grid .card { margin: 0; display: flex; flex-direction: column; }
+    .saved-grid .card-foot { margin-top: auto; padding-top: 14px; }
+
+    /* History */
+    .subnav { display: flex; flex-wrap: wrap; gap: 6px 20px; padding: 10px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); margin: -8px 0 32px; font-size: 0.88rem; }
+    .subnav a { color: var(--body); text-decoration: none; }
+    .subnav a:hover { color: var(--accent); }
+    #history-views { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 48px 44px; margin-bottom: 48px; }
+    #history-views:empty { display: none; }
+    #history-views > * { grid-column: 1 / -1; min-width: 0; }
+    #history-views > .coverage { grid-column: auto; }
+    .history-block > h3 { border-top: 2px solid var(--ink); padding-top: 14px; }
+    .history-block > button { margin-top: 14px; }
+    .topic-picks, .state-picks { display: flex; flex-wrap: wrap; gap: 6px; margin: 14px 0 16px; }
+    .topic-picks button, .state-picks button { background: transparent; color: var(--ink); border-color: var(--line-strong); border-radius: 999px; padding: 5px 12px; font-size: 0.82rem; }
+    .topic-picks button:hover, .state-picks button:hover { border-color: var(--ink); }
+    .topic-picks button.selected, .state-picks button.selected { background: var(--ink); border-color: var(--ink); color: #fff; }
+    .state-picks button::first-letter { text-transform: uppercase; }
+    .topic-view { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 32px; align-items: start; }
+    .topic-view.table-only { grid-template-columns: minmax(0, 420px); }
+    .chart { background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 18px 18px 12px; }
+    .bars { display: flex; align-items: flex-end; overflow-x: auto; padding-bottom: 4px; }
+    .bar-col { display: flex; flex-direction: column; align-items: center; flex: 1 0 30px; }
+    .bar-value { font-size: 0.72rem; color: var(--muted); margin-bottom: 4px; font-variant-numeric: tabular-nums; }
+    .bar-track { width: 100%; display: flex; justify-content: center; border-bottom: 1px solid var(--line-strong); }
+    .bar { width: 62%; max-width: 34px; background: var(--accent); border-radius: 3px 3px 0 0; }
+    .bar-label { font-size: 0.7rem; color: var(--muted); margin-top: 6px; font-variant-numeric: tabular-nums; }
+    .table-wrap { overflow-x: auto; }
+    .topic-table { max-height: 262px; overflow-y: auto; }
+    .topic-table th { position: sticky; top: 0; background: var(--bg); }
+    table.history-table { width: 100%; border-collapse: collapse; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+    table.history-table th { font-size: 0.72rem; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); border-bottom: 1px solid var(--ink); }
+    table.history-table th, table.history-table td { text-align: left; padding: 7px 14px 7px 0; vertical-align: top; }
+    table.history-table td { border-bottom: 1px solid var(--line); }
+    table.history-table td:first-child { font-weight: 500; }
+    .sources-table { min-width: 640px; }
+    .sources-table td:nth-child(3) { white-space: nowrap; }
+    .sources-table td:last-child { color: var(--muted); }
+    .trend-up { color: var(--good); }
+    .trend-down { color: var(--accent); }
+    .week { font-size: 0.72rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin: 18px 0 10px; }
+    .story p { font-size: 0.82rem; margin: 6px 0 10px; }
+    .story-cites { list-style: none; margin: 0; padding: 0; font-size: 0.85rem; color: var(--muted); }
+    .story-cites li { padding: 6px 0; border-top: 1px solid var(--line); }
+    .story-cites a { color: var(--ink); text-decoration-color: var(--line-strong); }
+    .story-cites a:hover { color: var(--accent); }
+    #history-counts p { font-size: 0.85rem; }
+    .history-row { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+    .history-row:first-child { border-top: 1px solid var(--line); }
+    .history-row .meta { font-size: 0.78rem; color: var(--muted); }
+    .history-row strong { font: 600 1rem/1.35 var(--serif); }
+    #history-actions { margin-top: 16px; }
+
+    /* Sources */
+    .sources-split { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); }
+    .setup { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; background: var(--panel); border-radius: 6px; padding: 16px 20px; margin-bottom: 36px; }
+    .setup p { margin: 2px 0 0; font-size: 0.9rem; }
+    .setup .row { margin: 0; }
+    .add-block { border-top: 2px solid var(--ink); padding-top: 14px; margin-bottom: 32px; }
+    .add-block h3 { font-size: 1.15rem; }
+    .field { display: block; font-size: 0.8rem; font-weight: 600; color: var(--muted); margin: 16px 0 0; }
+    .field + .row { margin-top: 6px; }
+    #sub-list li { display: flex; justify-content: space-between; gap: 12px; font-size: 0.92rem; }
+    #sub-list .sub-kind { color: var(--muted); font-size: 0.8rem; white-space: nowrap; }
+
+    @media (max-width: 920px) {
+      html { scroll-padding-top: 16px; }
+      .masthead { position: static; }
+      .masthead-inner { flex-direction: column; gap: 0; }
+      .brand { justify-content: space-between; padding: 14px 0 6px; }
+      .primary-nav { overflow-x: auto; margin: 0 -10px; scrollbar-width: none; }
+      .primary-nav a { padding: 10px; }
+      .split, .sources-split, .topic-view, #history-views { grid-template-columns: minmax(0, 1fr); gap: 40px; }
+      .topic-view { gap: 16px; }
+      .topic-table { max-height: 220px; }
+      /* On narrow screens the contents list becomes a compact strip above the edition. */
+      #edition-body.has-rail { display: flex; flex-direction: column; gap: 0; }
+      #edition-body.has-rail .rail { display: contents; }
+      #edition-body.has-rail .toc-block { display: block; order: -1; margin-bottom: 28px; }
+      #edition-body.has-rail .toc-block h3 { display: none; }
+      .toc { display: flex; flex-wrap: wrap; gap: 6px; }
+      .toc li { padding: 0; border: 0; }
+      .toc li a { border: 1px solid var(--line-strong); border-radius: 999px; padding: 4px 12px; font-size: 0.82rem; gap: 8px; }
+      #edition-body.has-rail .catch-up { border-top: 2px solid var(--ink); padding-top: 14px; margin-top: 40px; }
+    }
+    @media (max-width: 600px) {
+      .masthead-inner, main { padding-left: 18px; padding-right: 18px; }
+      main { padding-top: 22px; }
+      .primary-nav { justify-content: space-between; gap: 0; margin: 0 -6px; }
+      .primary-nav a { padding: 10px 6px; font-size: 0.85rem; }
+      .nav-count { display: none; }
+      h1 { font-size: 2rem; }
+      .story-group h3 { font-size: 1.45rem; }
+      .report p { font-size: 1.05rem; }
+      .card { padding: 14px; }
+      .notice { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+      .notice p { grid-column: 1; font-size: 0.85rem; }
+      .notice button { grid-column: 2; grid-row: 1 / span 2; }
+      .event { grid-template-columns: 52px minmax(0, 1fr); gap: 12px; }
+      .chart { padding: 12px 8px 8px; }
+      .bar-col { flex-basis: 22px; }
+      .bar-label { writing-mode: vertical-rl; transform: rotate(180deg); }
+      input, select, textarea { font-size: 16px; } /* Stops iOS zooming on focus. */
+    }
   </style>
 </head>
 <body>
-  <header>
-    <div>
-      <h1>Morning edition</h1>
-      <div class="muted" id="today"></div>
+  <header class="masthead">
+    <div class="masthead-inner">
+      <div class="brand">
+        <a href="/" data-nav>Daily Briefing</a>
+        <span id="today"></span>
+      </div>
+      <nav class="primary-nav" aria-label="Main">
+        <a href="/" data-nav>Today</a>
+        <a href="/coming-up" data-nav>Coming Up<span class="nav-count" id="count-coming"></span></a>
+        <a href="/saved" data-nav>Saved<span class="nav-count" id="count-saved"></span></a>
+        <a href="/history" data-nav>History</a>
+        <a href="/sources" data-nav>Sources</a>
+      </nav>
     </div>
-    <nav>
-      <a href="#sources">Sources</a>
-      <a href="#edition">Edition</a>
-      <a href="#coming">Coming Up</a>
-      <a href="#saved">Saved</a>
-      <a href="#history">History</a>
-    </nav>
   </header>
   <main>
-    <p class="error" id="error"></p>
-    <section id="notices"></section>
+    <p class="error" id="error" role="alert" title="Click to dismiss"></p>
+    <!-- The inbox covers both the edition and reminders, so it sits above every page. -->
+    <section id="notices" aria-label="Notices"></section>
 
-    <section id="sources">
-      <h2>Sources</h2>
-      <p class="muted">RSS and YouTube are equal sources. Adding a YouTube channel here does not subscribe you on YouTube.</p>
-      <div class="row">
-        <button type="button" id="seed-demo">Load demo sources</button>
-        <button type="button" id="run-morning">Build today’s edition</button>
-        <a class="secondary" id="yt-auth" href="/oauth/google?kind=youtube">Authorize YouTube</a>
-        <button type="button" class="secondary" id="yt-mine">Add my YouTube subscriptions</button>
-        <a id="cal-auth" href="/oauth/google?kind=calendar">Authorize Google Calendar</a>
+    <section id="edition" data-page="/" hidden>
+      <div class="page-head">
+        <p class="eyebrow" id="edition-theme">Today’s edition</p>
+        <h1 tabindex="-1">Today</h1>
+        <p class="lede" id="edition-gist" hidden></p>
       </div>
-      <div class="row">
-        <select id="catalog"></select>
-        <button type="button" id="add-catalog">Add catalog source</button>
-      </div>
-      <div class="row">
-        <input id="rss-url" size="42" placeholder="Paste RSS feed URL">
-        <input id="rss-title" size="18" placeholder="Title">
-        <select id="rss-kind">
-          <option value="article">Article</option>
-          <option value="podcast">Podcast</option>
-          <option value="newsletter">Newsletter</option>
-        </select>
-        <button type="button" id="add-rss">Add feed</button>
-      </div>
-      <div class="row">
-        <input id="yt-channel" size="42" placeholder="YouTube channel URL, UC… id, or @handle">
-        <button type="button" id="add-yt">Add channel</button>
-      </div>
-      <div class="row">
-        <textarea id="opml" rows="3" cols="60" placeholder="Paste podcast OPML"></textarea>
-        <button type="button" id="add-opml">Import OPML</button>
-      </div>
-      <ul id="sub-list"></ul>
+      <div id="edition-body"><p class="muted">Loading…</p></div>
     </section>
 
-    <section id="edition">
-      <h2>Today</h2>
-      <div id="edition-body" class="muted">No edition yet.</div>
-    </section>
-
-    <section id="coming">
-      <h2>Coming Up</h2>
-      <div id="coming-body"></div>
-      <h2>Calendar check</h2>
-      <p class="muted">A date is checked against the calendar. The app writes only after you confirm.</p>
-      <div class="row">
-        <input id="cal-title" placeholder="Event title">
-        <input id="cal-date" type="date">
-        <button type="button" class="secondary" id="cal-local">Add local calendar event</button>
+    <section id="coming" data-page="/coming-up" hidden>
+      <div class="page-head">
+        <h1 tabindex="-1">Coming Up</h1>
+        <p>Future dates named by your sources.</p>
       </div>
-      <ul id="cal-list"></ul>
+      <div class="split">
+        <div id="coming-body"></div>
+        <aside class="rail">
+          <h2>Calendar check</h2>
+          <p class="muted">A date is checked against the calendar. The app writes only after you confirm.</p>
+          <a class="button secondary" id="cal-auth" href="/oauth/google?kind=calendar" hidden>Authorize Google Calendar</a>
+          <div class="stack">
+            <input id="cal-title" placeholder="Event title" aria-label="Event title">
+            <input id="cal-date" type="date" aria-label="Event date">
+            <button type="button" class="secondary" id="cal-local">Add local calendar event</button>
+          </div>
+          <ul class="plain-list" id="cal-list"></ul>
+        </aside>
+      </div>
     </section>
 
-    <section id="saved">
-      <h2>Saved</h2>
+    <section id="saved" data-page="/saved" hidden>
+      <div class="page-head">
+        <h1 tabindex="-1">Saved</h1>
+        <p>Items you saved to come back to.</p>
+      </div>
       <div id="saved-body"></div>
     </section>
 
-    <section id="history">
-      <h2>History</h2>
-      <p class="muted">Shown, unread, skipped, saved, and unseen items stay here. Nothing ingested is deleted. Skip only removes an item from later slates.</p>
+    <section id="history" data-page="/history" hidden>
+      <div class="page-head">
+        <h1 tabindex="-1">History</h1>
+        <p>Shown, unread, skipped, saved, and unseen items stay here. Nothing ingested is deleted. Skip only removes an item from later slates.</p>
+      </div>
+      <nav class="subnav" id="history-nav" aria-label="History sections" hidden>
+        <a href="#history-topics">Topic volume</a>
+        <a href="#history-sources">Sources</a>
+        <a href="#history-shared">Shared coverage</a>
+        <a href="#history-exclusive">Exclusive coverage</a>
+        <a href="#history-items">Items</a>
+      </nav>
       <div id="history-views"></div>
-      <h3>Items</h3>
-      <div id="history-counts"></div>
-      <div id="history-body"></div>
-      <div class="row" id="history-actions"></div>
+      <div class="history-block" id="history-items">
+        <h3>Items</h3>
+        <div id="history-counts"></div>
+        <div id="history-body"></div>
+        <div class="row" id="history-actions"></div>
+      </div>
+    </section>
+
+    <section id="sources" data-page="/sources" hidden>
+      <div class="page-head">
+        <h1 tabindex="-1">Sources</h1>
+        <p>RSS and YouTube are equal sources. Adding a YouTube channel here does not subscribe you on YouTube.</p>
+      </div>
+      <div class="setup">
+        <div>
+          <strong>Prepare your edition</strong>
+          <p class="muted">Add sources below, or start with the demo set.</p>
+        </div>
+        <div class="row">
+          <button type="button" class="secondary" id="seed-demo">Load demo sources</button>
+          <button type="button" id="run-morning" data-build>Build today’s edition</button>
+        </div>
+      </div>
+      <div class="split sources-split">
+        <div>
+          <div class="add-block">
+            <h3>RSS feeds</h3>
+            <label class="field" for="catalog">From the catalog</label>
+            <div class="row">
+              <select id="catalog"></select>
+              <button type="button" id="add-catalog">Add catalog source</button>
+            </div>
+            <label class="field" for="rss-url">Paste a feed</label>
+            <div class="row">
+              <input id="rss-url" placeholder="Paste RSS feed URL" style="flex-basis: 100%">
+              <input id="rss-title" placeholder="Title" aria-label="Feed title">
+              <select id="rss-kind" class="compact" aria-label="Feed type">
+                <option value="article">Article</option>
+                <option value="podcast">Podcast</option>
+                <option value="newsletter">Newsletter</option>
+              </select>
+              <button type="button" id="add-rss">Add feed</button>
+            </div>
+          </div>
+          <div class="add-block">
+            <h3>YouTube channels</h3>
+            <label class="field" for="yt-channel">Add a channel</label>
+            <div class="row">
+              <input id="yt-channel" placeholder="YouTube channel URL, UC… id, or @handle">
+              <button type="button" id="add-yt">Add channel</button>
+            </div>
+            <div class="row" id="yt-google" hidden>
+              <a class="button secondary" id="yt-auth" href="/oauth/google?kind=youtube">Authorize YouTube</a>
+              <button type="button" class="secondary" id="yt-mine">Add my YouTube subscriptions</button>
+            </div>
+          </div>
+          <!-- OPML import comes last so both RSS and YouTube stay near the top. -->
+          <div class="add-block">
+            <h3>Podcast OPML</h3>
+            <div class="row">
+              <textarea id="opml" rows="3" placeholder="Paste podcast OPML" aria-label="Podcast OPML"></textarea>
+              <button type="button" id="add-opml">Import OPML</button>
+            </div>
+          </div>
+        </div>
+        <aside class="rail">
+          <h2 id="sub-heading">Your sources</h2>
+          <ul class="plain-list" id="sub-list"></ul>
+        </aside>
+      </div>
     </section>
   </main>
   <script>
@@ -150,6 +413,60 @@
     let exclusiveExpanded = false;
     let topicDaysExpanded = false;
     const TOPIC_DAY_PREVIEW = 14;
+    let lastState = null;
+    let opening = false;
+
+    // Path -> page title. Each path also needs an entry in READER_PAGES in server.py.
+    const PAGES = { "/": "Today", "/coming-up": "Coming Up", "/saved": "Saved", "/history": "History", "/sources": "Sources" };
+    // Anchors from the old single-page reader, so saved links still land in the right place.
+    const LEGACY_ANCHORS = { "#edition": "/", "#coming": "/coming-up", "#saved": "/saved", "#history": "/history", "#sources": "/sources" };
+
+    function currentPage() {
+      const path = location.pathname.replace(/\/+$/, "") || "/";
+      return PAGES[path] ? path : "/";
+    }
+
+    function showPage({ moved = false } = {}) {
+      const legacy = currentPage() === "/" && LEGACY_ANCHORS[location.hash];
+      if (legacy) history.replaceState(null, "", legacy);
+      const page = currentPage();
+      for (const section of document.querySelectorAll("[data-page]")) section.hidden = section.dataset.page !== page;
+      for (const link of document.querySelectorAll(".primary-nav a")) {
+        if (link.getAttribute("href") === page) link.setAttribute("aria-current", "page");
+        else link.removeAttribute("aria-current");
+      }
+      document.title = `${PAGES[page]} · Daily Briefing`;
+      if (moved) {
+        errorEl.textContent = "";
+        window.scrollTo(0, 0);
+        document.querySelector(`[data-page="${page}"] h1`).focus({ preventScroll: true });
+      }
+      openEditionIfViewed().catch((err) => { errorEl.textContent = err.message; });
+    }
+
+    function navigate(path) {
+      if (path !== currentPage()) history.pushState(null, "", path);
+      showPage({ moved: true });
+    }
+
+    // Items count as shown only once the reader has actually viewed Today.
+    async function openEditionIfViewed() {
+      const edition = lastState && lastState.edition;
+      if (opening || currentPage() !== "/" || !edition || edition.opened) return;
+      opening = true;
+      try {
+        await api("/api/edition/open", {});
+        await refresh();
+      } finally {
+        opening = false;
+      }
+    }
+
+    // Dates are calendar days; format in UTC so the browser's zone cannot shift them.
+    function formatDay(day, options) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(day || "")) return day || "";
+      return new Date(day + "T00:00:00Z").toLocaleDateString("en-US", { timeZone: "UTC", ...options });
+    }
 
     async function api(path, body) {
       const opts = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
@@ -162,16 +479,20 @@
     function itemCard(item, actions) {
       const el = document.createElement("article");
       el.className = "card";
-      el.innerHTML = `<div class="kind">${item.kind || "item"} · ${item.source_title || item.source || ""} · ${item.state || ""}</div>
-        <strong>${escapeHtml(item.title || "")}</strong>
-        <p>${escapeHtml(item.excerpt || "")}</p>
-        <p><a href="${item.url}" target="_blank" rel="noopener">Open source</a></p>`;
+      el.dataset.state = item.state || "";
+      el.innerHTML = `<div class="kind"><span class="source">${escapeHtml(item.source_title || item.source || "")}</span><span class="kind-name">${escapeHtml(item.kind || "item")}</span><span class="state" data-state="${escapeHtml(item.state || "")}">${escapeHtml(item.state || "")}</span></div>
+        <strong class="card-title">${escapeHtml(item.title || "")}</strong>
+        <p class="excerpt">${escapeHtml(item.excerpt || "")}</p>`;
+      const foot = document.createElement("div");
+      foot.className = "card-foot";
+      foot.innerHTML = `<a class="open-link" href="${escapeHtml(item.url || "")}" target="_blank" rel="noopener">Open source</a>`;
       if (actions) {
         const row = document.createElement("div");
         row.className = "row";
         row.innerHTML = actions;
-        el.appendChild(row);
+        foot.appendChild(row);
       }
+      el.appendChild(foot);
       return el;
     }
 
@@ -230,10 +551,11 @@
     async function refresh() {
       errorEl.textContent = "";
       const state = await api("/api/state");
-      $("today").textContent = state.today;
-      $("yt-auth").style.display = state.google_configured ? "inline" : "none";
-      $("cal-auth").style.display = state.google_configured ? "inline" : "none";
-      $("yt-mine").style.display = state.google_configured ? "inline-block" : "none";
+      lastState = state;
+      $("today").textContent = formatDay(state.today, { weekday: "short", month: "short", day: "numeric" });
+      $("today").title = state.today;
+      $("yt-google").hidden = !state.google_configured;
+      $("cal-auth").hidden = !state.google_configured;
       const catalog = $("catalog");
       catalog.innerHTML = "";
       for (const row of state.catalog) {
@@ -243,21 +565,28 @@
         opt.disabled = !!row.blocked;
         catalog.appendChild(opt);
       }
-      $("sub-list").innerHTML = state.subscriptions.map((s) => `<li>${escapeHtml(s.title)} · ${s.kind} · ${s.type}</li>`).join("") || "<li class='muted'>No sources yet.</li>";
+      $("sub-heading").textContent = state.subscriptions.length ? `Your sources (${state.subscriptions.length})` : "Your sources";
+      $("sub-list").innerHTML = state.subscriptions.map((s) => `<li><span>${escapeHtml(s.title)}</span><span class="sub-kind">${escapeHtml(s.kind)} · ${escapeHtml(s.type)}</span></li>`).join("") || "<li class='muted'>No sources yet.</li>";
+      $("count-coming").textContent = (state.coming_up || []).length || "";
+      $("count-saved").textContent = state.saved.length || "";
       renderEdition(state);
       renderComing(state);
       $("saved-body").innerHTML = "";
-      if (!state.saved.length) $("saved-body").innerHTML = "<p class='muted'>Saved items stay here as the only backlog.</p>";
+      $("saved-body").className = state.saved.length ? "saved-grid" : "";
+      if (!state.saved.length) $("saved-body").innerHTML = "<div class='empty'><p>Saved items stay here as the only backlog.</p><a href='/' data-nav>Go to Today</a></div>";
       for (const item of state.saved) $("saved-body").appendChild(itemCard(item));
       renderHistoryViews(state.history_views || {});
       await renderHistoryItems(state.history_list || {});
-      $("cal-list").innerHTML = (state.calendar_events || []).map((ev) => `<li>${escapeHtml(ev.date)} · ${escapeHtml(ev.title)}</li>`).join("") || "<li class='muted'>No calendar events loaded.</li>";
-      await showNotices(state.notifications || []);
+      $("cal-list").innerHTML = (state.calendar_events || []).map((ev) => `<li><span class="list-date">${escapeHtml(ev.date)}</span>${escapeHtml(ev.title)}</li>`).join("") || "<li class='muted'>No calendar events loaded.</li>";
+      // Not awaited: a permission prompt left unanswered would otherwise hold up
+      // opening the edition and the redirect after a build.
+      showNotices(state.notifications || []);
     }
 
     function renderHistoryViews(views) {
       const box = $("history-views");
       box.innerHTML = "";
+      $("history-nav").hidden = !(views.item_count || 0);
       if (!(views.item_count || 0)) return;
       if (views.empty_reason) {
         const note = document.createElement("p");
@@ -275,9 +604,6 @@
       const countsBox = $("history-counts");
       const body = $("history-body");
       const actions = $("history-actions");
-      countsBox.innerHTML = "";
-      body.innerHTML = "";
-      actions.innerHTML = "";
       let data = listing || {};
       if (historyFilter || historyExpanded) {
         const params = new URLSearchParams();
@@ -285,8 +611,12 @@
         if (historyExpanded) params.set("expand", "1");
         data = await api("/api/history?" + params.toString());
       }
+      // Clear only after fetching, so the page keeps its height and scroll position.
+      countsBox.innerHTML = "";
+      body.innerHTML = "";
+      actions.innerHTML = "";
       if (!(data.item_count || 0)) {
-        body.innerHTML = "<p class='muted'>No items in history yet.</p>";
+        body.innerHTML = "<p class='empty'>No items in history yet.</p>";
         return;
       }
       const counts = data.counts || {};
@@ -343,13 +673,14 @@
           <div class="meta">${escapeHtml(item.kind || "item")} · ${escapeHtml(item.source_title || item.source || "")} · ${escapeHtml(item.state || "")}${item.day ? " · " + escapeHtml(item.day) : ""}</div>
           <strong>${escapeHtml(item.title || "")}</strong>
         </div>
-        <a href="${item.url}" target="_blank" rel="noopener">Open</a>`;
+        <a class="open-link" href="${escapeHtml(item.url || "")}" target="_blank" rel="noopener">Open</a>`;
       return el;
     }
 
     function renderTopicVolume(volume) {
       const wrap = document.createElement("div");
       wrap.className = "history-block";
+      wrap.id = "history-topics";
       wrap.innerHTML = "<h3>Topic volume</h3>";
       if (volume.empty_reason) {
         const note = document.createElement("p");
@@ -385,8 +716,13 @@
       const daily = (!topicDaysExpanded && allDaily.length > TOPIC_DAY_PREVIEW)
         ? allDaily.slice(-TOPIC_DAY_PREVIEW)
         : allDaily;
+      const view = document.createElement("div");
+      view.className = volume.enough_history ? "topic-view" : "topic-view table-only";
       if (volume.enough_history) {
-        wrap.appendChild(topicBars(daily));
+        const chart = document.createElement("div");
+        chart.className = "chart";
+        chart.appendChild(topicBars(daily));
+        view.appendChild(chart);
       }
       if (daily.length < allDaily.length) {
         const note = document.createElement("p");
@@ -404,7 +740,11 @@
         body.appendChild(tr);
       }
       table.appendChild(body);
-      wrap.appendChild(table);
+      const tableWrap = document.createElement("div");
+      tableWrap.className = "table-wrap topic-table";
+      tableWrap.appendChild(table);
+      view.appendChild(tableWrap);
+      wrap.appendChild(view);
       if (allDaily.length > TOPIC_DAY_PREVIEW) {
         const btn = document.createElement("button");
         btn.type = "button";
@@ -423,15 +763,21 @@
       for (const row of daily) {
         const col = document.createElement("div");
         col.className = "bar-col";
+        col.title = `${row.day}: ${row.count}`;
+        const value = document.createElement("div");
+        value.className = "bar-value";
+        value.textContent = row.count || "";
+        const track = document.createElement("div");
+        track.className = "bar-track";
         const bar = document.createElement("div");
         bar.className = "bar";
-        bar.style.height = `${Math.round(((row.count || 0) / max) * 80)}px`;
+        bar.style.height = `${Math.round(((row.count || 0) / max) * 170)}px`;
         bar.title = `${row.day}: ${row.count}`;
+        track.appendChild(bar);
         const label = document.createElement("div");
         label.className = "bar-label";
         label.textContent = (row.day || "").slice(5);
-        col.appendChild(bar);
-        col.appendChild(label);
+        col.append(value, track, label);
         bars.appendChild(col);
       }
       return bars;
@@ -440,6 +786,7 @@
     function renderSourceHistory(block) {
       const wrap = document.createElement("div");
       wrap.className = "history-block";
+      wrap.id = "history-sources";
       wrap.innerHTML = "<h3>Sources</h3>";
       if (block.empty_reason) {
         const note = document.createElement("p");
@@ -453,7 +800,7 @@
         return wrap;
       }
       const table = document.createElement("table");
-      table.className = "history-table";
+      table.className = "history-table sources-table";
       table.innerHTML = "<thead><tr><th>Source</th><th>Items</th><th>Days</th><th>Consistency</th><th>Trend</th><th>Topics</th></tr></thead>";
       const body = document.createElement("tbody");
       for (const row of rows) {
@@ -464,12 +811,15 @@
           <td>${row.item_count}</td>
           <td>${row.days_with_items}${row.span_days ? " / " + row.span_days : ""}</td>
           <td>${consistency}</td>
-          <td>${escapeHtml(trend)}</td>
+          <td class="trend-${escapeHtml(row.trend || "none")}">${escapeHtml(trend)}</td>
           <td>${escapeHtml((row.top_topics || []).join(", ") || "—")}</td>`;
         body.appendChild(tr);
       }
       table.appendChild(body);
-      wrap.appendChild(table);
+      const tableWrap = document.createElement("div");
+      tableWrap.className = "table-wrap";
+      tableWrap.appendChild(table);
+      wrap.appendChild(tableWrap);
       return wrap;
     }
 
@@ -489,6 +839,7 @@
       for (const row of rows.slice(0, limit)) {
         if (row.week !== lastWeek) {
           const heading = document.createElement("p");
+          heading.className = "week";
           heading.innerHTML = `<strong>${escapeHtml(row.week)}</strong>`;
           wrap.appendChild(heading);
           lastWeek = row.week;
@@ -507,7 +858,8 @@
 
     function renderShared(block, previewLimit) {
       const wrap = document.createElement("div");
-      wrap.className = "history-block";
+      wrap.className = "history-block coverage";
+      wrap.id = "history-shared";
       wrap.innerHTML = "<h3>Shared coverage</h3><p class='muted'>Stories two or more of your sources covered in the same week.</p>";
       if (block.empty_reason) {
         const note = document.createElement("p");
@@ -521,7 +873,8 @@
 
     function renderExclusive(block, previewLimit) {
       const wrap = document.createElement("div");
-      wrap.className = "history-block";
+      wrap.className = "history-block coverage";
+      wrap.id = "history-exclusive";
       wrap.innerHTML = `<h3>Exclusive coverage</h3><p class='muted'>Stories only one of your sources covered, after a ${block.wait_days || 2}-day wait.</p>`;
       if (block.empty_reason) {
         const note = document.createElement("p");
@@ -541,11 +894,11 @@
 
     function storyCard(story) {
       const card = document.createElement("div");
-      card.className = "card";
+      card.className = "card story";
       const cites = (story.items || []).map((item) =>
-        `<li>${escapeHtml(item.source_title || item.source || "")} · ${escapeHtml(item.kind || "")} · <a href="${item.url}" target="_blank" rel="noopener">${escapeHtml(item.title || "")}</a> · ${escapeHtml(item.state || "")}</li>`
+        `<li>${escapeHtml(item.source_title || item.source || "")} · ${escapeHtml(item.kind || "")} · <a href="${escapeHtml(item.url || "")}" target="_blank" rel="noopener">${escapeHtml(item.title || "")}</a> · ${escapeHtml(item.state || "")}</li>`
       ).join("");
-      card.innerHTML = `<strong>${escapeHtml(story.label || "")}</strong>
+      card.innerHTML = `<strong class="card-title">${escapeHtml(story.label || "")}</strong>
         <p class="muted">${escapeHtml((story.sources || [story.source_title]).filter(Boolean).join(" · "))}</p>
         <ul class="story-cites">${cites}</ul>`;
       return card;
@@ -554,25 +907,34 @@
     function renderEdition(state) {
       const box = $("edition-body");
       const edition = state.edition;
+      $("edition-theme").textContent = (edition && edition.theme) || "Today’s edition";
+      $("edition-gist").textContent = (edition && edition.gist) || "";
+      $("edition-gist").hidden = !(edition && edition.gist);
+      box.className = "";
       if (!edition) {
-        box.textContent = "No edition yet.";
+        box.innerHTML = state.subscriptions.length
+          ? `<div class="empty"><p>No edition yet.</p><div class="row"><button type="button" data-build>Build today’s edition</button><a class="button secondary" href="/sources" data-nav>Manage sources</a></div></div>`
+          : `<div class="empty"><p>No edition yet. Add a few sources to get started.</p><div class="row"><a class="button" href="/sources" data-nav>Add sources</a></div></div>`;
         return;
       }
-      box.innerHTML = `<p><strong>${escapeHtml(edition.theme || "")}</strong></p><p>${escapeHtml(edition.gist || "")}</p>`;
+      box.innerHTML = "";
+      const main = document.createElement("div");
+      const rail = document.createElement("aside");
+      rail.className = "rail";
+      const toc = [];
+      const addToToc = (target, label, count) => {
+        target.id = `edition-part-${toc.length + 1}`;
+        toc.push(`<li><a href="#${target.id}">${escapeHtml(label)}<span>${count}</span></a></li>`);
+      };
       const editionNote = (edition.layout && edition.layout.editor_note) || edition.editor_note || "";
       if (editionNote) {
         const note = document.createElement("p");
         note.className = "muted editor-note";
         note.textContent = editionNote;
-        box.appendChild(note);
-      }
-      if (edition.catch_up && edition.catch_up.length) {
-        const catchBox = document.createElement("div");
-        catchBox.innerHTML = "<h3>Catch-up</h3>" + edition.catch_up.map((row) => `<p>${escapeHtml(row.line)}</p>`).join("");
-        box.appendChild(catchBox);
+        main.appendChild(note);
       }
       const itemActions = (item) =>
-        `<button data-skip="${item.id}">Skip</button><button class="secondary" data-save="${item.id}">Save</button><button class="secondary" data-read="${item.id}">Mark read</button>`;
+        `<button type="button" class="secondary" data-skip="${item.id}">Skip</button><button type="button" class="secondary" data-save="${item.id}">Save</button><button type="button" class="secondary" data-read="${item.id}">Mark read</button>`;
       const sections = (edition.layout && edition.layout.sections) || null;
       if (sections && sections.length) {
         for (const section of sections) {
@@ -601,7 +963,7 @@
             for (const item of section.items || []) {
               wrap.appendChild(itemCard(item, itemActions(item)));
             }
-            box.appendChild(wrap);
+            main.appendChild(wrap);
           } else if (section.kind === "group") {
             const wrap = document.createElement("div");
             wrap.className = "story-group";
@@ -614,7 +976,8 @@
             for (const item of section.items || []) {
               wrap.appendChild(itemCard(item, itemActions(item)));
             }
-            box.appendChild(wrap);
+            addToToc(wrap, section.label || "", (section.items || []).length);
+            main.appendChild(wrap);
           }
         }
       } else {
@@ -628,13 +991,39 @@
           for (const item of group.items || []) {
             wrap.appendChild(itemCard(item, itemActions(item)));
           }
-          box.appendChild(wrap);
+          addToToc(wrap, group.label || "", (group.items || []).length);
+          main.appendChild(wrap);
         }
       }
       if (edition.citations && edition.citations.length) {
         const cites = document.createElement("div");
-        cites.innerHTML = "<h3>Citations</h3><ul>" + edition.citations.map((c) => `<li>${escapeHtml(c.kind)} · <a href="${c.url}" target="_blank" rel="noopener">${escapeHtml(c.title)}</a> · ${escapeHtml(c.source)}</li>`).join("") + "</ul>";
-        box.appendChild(cites);
+        cites.className = "citations";
+        cites.innerHTML = "<h3>Citations</h3><ul>" + edition.citations.map((c) => `<li>${escapeHtml(c.kind)} · <a href="${escapeHtml(c.url || "")}" target="_blank" rel="noopener">${escapeHtml(c.title)}</a> · ${escapeHtml(c.source)}</li>`).join("") + "</ul>";
+        main.appendChild(cites);
+      }
+      box.appendChild(main);
+      // Catch-up can run to one line per source, so it lives beside the edition
+      // (below it on narrow screens) and leaves the groups at the top.
+      const catchUp = edition.catch_up || [];
+      let catchBox = null;
+      if (catchUp.length) {
+        catchBox = document.createElement("div");
+        catchBox.className = "rail-block catch-up";
+        catchBox.innerHTML = "<h3>Catch-up</h3>" + catchUp.map((row) => `<p>${escapeHtml(row.line)}</p>`).join("");
+        addToToc(catchBox, "Catch-up", catchUp.length);
+      }
+      if (toc.length) {
+        const tocBox = document.createElement("nav");
+        // With no groups the only entry is Catch-up, which is useful just on narrow screens.
+        tocBox.className = catchBox && toc.length === 1 ? "rail-block toc-block solo" : "rail-block toc-block";
+        tocBox.setAttribute("aria-label", "In this edition");
+        tocBox.innerHTML = `<h3>In this edition</h3><ul class="plain-list toc">${toc.join("")}</ul>`;
+        rail.appendChild(tocBox);
+      }
+      if (catchBox) rail.appendChild(catchBox);
+      if (rail.children.length) {
+        box.className = "split has-rail";
+        box.appendChild(rail);
       }
     }
 
@@ -643,22 +1032,26 @@
       const rows = state.coming_up || [];
       const reminders = new Set((state.reminders || []).map((row) => row.coming_up_id));
       if (!rows.length) {
-        box.innerHTML = "<p class='muted'>No future dates were named in the current sources.</p>";
+        box.innerHTML = "<p class='empty'>No future dates were named in the current sources.</p>";
         return;
       }
       box.innerHTML = "";
       for (const row of rows) {
-        const card = document.createElement("div");
-        card.className = "card";
-        const cal = row.on_calendar ? "Already on the calendar" : "Not on the calendar";
+        const card = document.createElement("article");
+        card.className = "event";
+        const cal = row.on_calendar ? "<span class='on-cal'>Already on the calendar</span>" : "Not on the calendar";
         const reminded = reminders.has(row.id);
-        card.innerHTML = `<div class="kind">${escapeHtml(row.date)}</div>
-          <strong>${escapeHtml(row.title)}</strong>
-          <p>${escapeHtml(row.source)} · <a href="${row.url}" target="_blank" rel="noopener">Item</a></p>
-          <p>${cal}${reminded ? " · Reminder requested" : ""}</p>
+        const tile = /^\d{4}-\d{2}-\d{2}$/.test(row.date || "")
+          ? `<span class="month">${formatDay(row.date, { month: "short" })}</span><span class="day">${formatDay(row.date, { day: "numeric" })}</span><span class="year">${escapeHtml(row.date.slice(0, 4))}</span>`
+          : escapeHtml(row.date || "");
+        card.innerHTML = `<time class="date-tile" datetime="${escapeHtml(row.date)}" title="${escapeHtml(row.date)}">${tile}</time>
+          <div>
+          <strong class="card-title">${escapeHtml(row.title)}</strong>
+          <p class="event-meta">${escapeHtml(row.source)} · <a href="${escapeHtml(row.url || "")}" target="_blank" rel="noopener">Item</a> · ${cal}${reminded ? " · Reminder requested" : ""}</p>
           <div class="row">
-            <button data-remind="${row.id}" data-date="${row.date}" data-title="${escapeHtml(row.title)}">${reminded ? "Reminder requested" : "Remind me"}</button>
-            <button class="secondary" data-write="${row.date}" data-title="${escapeHtml(row.title)}">Add to calendar</button>
+            <button type="button" class="secondary" data-remind="${row.id}" data-date="${row.date}" data-title="${escapeHtml(row.title)}">${reminded ? "Reminder requested" : "Remind me"}</button>
+            <button type="button" class="secondary" data-write="${row.date}" data-title="${escapeHtml(row.title)}">Add to calendar</button>
+          </div>
           </div>`;
         box.appendChild(card);
       }
@@ -668,7 +1061,7 @@
       const box = $("notices");
       // Keep the inbox visible. Marking delivered immediately hid the edition-ready notice.
       const pending = notes.filter((n) => !n.delivered);
-      box.innerHTML = pending.map((n) => `<div class="card"><strong>${escapeHtml(n.title)}</strong><p>${escapeHtml(n.body)}</p><button class="secondary" data-dismiss="${n.id}">Dismiss</button></div>`).join("");
+      box.innerHTML = pending.map((n) => `<div class="notice"><strong>${escapeHtml(n.title)}</strong><p>${escapeHtml(n.body)}</p><button type="button" class="secondary" data-dismiss="${n.id}">Dismiss</button></div>`).join("");
       if (!pending.length) return;
       if (window.Notification && Notification.permission === "default") {
         try { await Notification.requestPermission(); } catch (e) {}
@@ -682,12 +1075,32 @@
 
     document.body.addEventListener("click", async (event) => {
       const t = event.target;
+      // Leave modified clicks alone so "open in new tab" still works.
+      const link = t.closest && t.closest("a[data-nav]");
+      if (link) {
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+        event.preventDefault();
+        navigate(link.getAttribute("href"));
+        return;
+      }
+      if (t === errorEl) { errorEl.textContent = ""; return; }
       try {
         if (t.id === "seed-demo") { await api("/api/demo/seed", {}); await refresh(); }
-        if (t.id === "run-morning") {
-          await api("/api/morning", { rebuild: true });
-          await api("/api/edition/open", {});
-          await refresh();
+        if (t.hasAttribute("data-build")) {
+          // Ingest plus model grouping can take a while; block repeat clicks meanwhile.
+          const label = t.textContent;
+          t.disabled = true;
+          t.textContent = "Building…";
+          errorEl.textContent = "";
+          try {
+            await api("/api/morning", { rebuild: true });
+            await api("/api/edition/open", {});
+            await refresh();
+          } finally {
+            t.disabled = false;
+            t.textContent = label;
+          }
+          navigate("/");
         }
         if (t.id === "add-catalog") { await api("/api/subscriptions/catalog", { catalog_id: $("catalog").value }); await refresh(); }
         if (t.id === "add-rss") { await api("/api/subscriptions/rss", { url: $("rss-url").value, title: $("rss-title").value, kind: $("rss-kind").value }); await refresh(); }
@@ -718,12 +1131,13 @@
       }
     });
 
+    window.addEventListener("popstate", () => showPage());
+    showPage();
     refresh().then(async () => {
-      const state = await api("/api/state");
-      if (state.edition && !state.edition.opened) {
-        await api("/api/edition/open", {});
-        await refresh();
-      }
+      // The target of an in-page link only exists after the first render.
+      const target = location.hash && $(location.hash.slice(1));
+      if (target) target.scrollIntoView();
+      await openEditionIfViewed();
     }).catch((err) => { errorEl.textContent = err.message; });
   </script>
 </body>
