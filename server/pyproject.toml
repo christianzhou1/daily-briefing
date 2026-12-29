@@ -24,6 +24,9 @@ local = [
 where = ["."]
 include = ["briefing*"]
 
+[tool.setuptools.package-data]
+briefing = ["web/static/*", "web/fixtures/*"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]

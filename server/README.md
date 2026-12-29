@@ -98,6 +98,26 @@ python scripts/run_curate_local.py --force
 - Pool CSV: `data/candidate_pool.csv`
 - Edition JSON: `data/editions/<date>.json`
 
-Default feeds (tech / economy / politics): OpenAI blog, YC blog, BBC tech/business/politics, Fed press. Edit `briefing/ingest/rss.py` to change them.
+Default feeds (tech / economy / politics): OpenAI blog, YC blog, BBC tech/business/politics, Fed press. Edit `briefing/ingest/rss.py` to change them. The morning reader no longer uses that hardcoded list as the product source list.
+
+## Morning reader (MVP)
+
+The reader saves the RSS feeds and YouTube channels you choose, fetches articles, podcast episodes, newsletter items, and videos, and serves one finite edition.
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+pip install -e ".[local]"
+python scripts/run_reader.py --demo
+```
+
+Open `http://127.0.0.1:8765`. `--demo` seeds the agreed RSS catalog, including Ontario Newsroom and City of Toronto, plus a short YouTube slice from the top of the relevancy-sorted subscription list: Frankie Fey, underscores, Swiftologist, D'Angelo, Mic The Snare, fantano, and Schaffrillas Productions. Without `--demo`, add a catalog source or paste a feed, then build today's edition.
+
+State is stored in `data/mvp-state.json` (gitignored). Items are never deleted. Shown and unread items leave the next slate and stay in history. Skip does not return. Only saved items form a backlog.
+
+YouTube channel URLs with `/channel/UC…` work without an API key, using the public upload feed. An `@handle` can be resolved from that channel's public page when `YOUTUBE_API_KEY` is unset. Listing your existing YouTube subscriptions needs `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`. Adding a channel in this app does not subscribe you on YouTube.
+
+Calendar checks use Google Calendar when authorized, otherwise a local calendar. Writes happen only after you confirm. Outlook is not in this MVP.
+
+Coming Up lists future dates a source actually stated. Push is an in-reader inbox, plus the browser Notification API when you allow it. A Coming Up reminder is sent only after you ask for it.
 
 Next: CDK + CURATE Lambda.

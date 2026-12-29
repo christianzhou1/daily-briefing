@@ -18,6 +18,8 @@ build/
 # Local run artifacts
 server/data/candidate_pool.csv
 server/data/editions/
+server/data/mvp-state.json
+server/data/
 *.log
 *.tmp
 

@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Morning edition</title>
+  <style>
+    :root { color-scheme: light; --ink: #1c1917; --muted: #57534e; --line: #e7e5e4; --bg: #fafaf9; --card: #fff; --accent: #1d4ed8; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font: 16px/1.45 Georgia, "Times New Roman", serif; color: var(--ink); background: var(--bg); }
+    header, main { max-width: 880px; margin: 0 auto; padding: 20px; }
+    header { display: flex; justify-content: space-between; gap: 16px; align-items: baseline; border-bottom: 1px solid var(--line); }
+    h1 { font-size: 1.6rem; margin: 0; }
+    h2 { font-size: 1.15rem; margin: 28px 0 10px; }
+    p, li { color: var(--ink); }
+    .muted { color: var(--muted); }
+    .row { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+    input, select, button, textarea { font: inherit; }
+    input, select, textarea { padding: 6px 8px; border: 1px solid var(--line); background: #fff; }
+    button { padding: 6px 10px; border: 1px solid var(--ink); background: var(--ink); color: #fff; cursor: pointer; }
+    button.secondary { background: #fff; color: var(--ink); }
+    .card { background: var(--card); border: 1px solid var(--line); padding: 12px 14px; margin: 8px 0; }
+    .kind { font-size: 0.8rem; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+    a { color: var(--accent); }
+    .error { color: #9f1239; }
+    nav a { margin-right: 12px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Morning edition</h1>
+      <div class="muted" id="today"></div>
+    </div>
+    <nav>
+      <a href="#sources">Sources</a>
+      <a href="#edition">Edition</a>
+      <a href="#coming">Coming Up</a>
+      <a href="#saved">Saved</a>
+      <a href="#history">History</a>
+    </nav>
+  </header>
+  <main>
+    <p class="error" id="error"></p>
+    <section id="notices"></section>
+
+    <section id="sources">
+      <h2>Sources</h2>
+      <p class="muted">RSS and YouTube are equal sources. Adding a YouTube channel here does not subscribe you on YouTube.</p>
+      <div class="row">
+        <button type="button" id="seed-demo">Load demo sources</button>
+        <button type="button" id="run-morning">Build today’s edition</button>
+        <a class="secondary" id="yt-auth" href="/oauth/google?kind=youtube">Authorize YouTube</a>
+        <button type="button" class="secondary" id="yt-mine">Add my YouTube subscriptions</button>
+        <a id="cal-auth" href="/oauth/google?kind=calendar">Authorize Google Calendar</a>
+      </div>
+      <div class="row">
+        <select id="catalog"></select>
+        <button type="button" id="add-catalog">Add catalog source</button>
+      </div>
+      <div class="row">
+        <input id="rss-url" size="42" placeholder="Paste RSS feed URL">
+        <input id="rss-title" size="18" placeholder="Title">
+        <select id="rss-kind">
+          <option value="article">Article</option>
+          <option value="podcast">Podcast</option>
+          <option value="newsletter">Newsletter</option>
+        </select>
+        <button type="button" id="add-rss">Add feed</button>
+      </div>
+      <div class="row">
+        <input id="yt-channel" size="42" placeholder="YouTube channel URL, UC… id, or @handle">
+        <button type="button" id="add-yt">Add channel</button>
+      </div>
+      <div class="row">
+        <textarea id="opml" rows="3" cols="60" placeholder="Paste podcast OPML"></textarea>
+        <button type="button" id="add-opml">Import OPML</button>
+      </div>
+      <ul id="sub-list"></ul>
+    </section>
+
+    <section id="edition">
+      <h2>Today</h2>
+      <div id="edition-body" class="muted">No edition yet.</div>
+    </section>
+
+    <section id="coming">
+      <h2>Coming Up</h2>
+      <div id="coming-body"></div>
+      <h2>Calendar check</h2>
+      <p class="muted">A date is checked against the calendar. The app writes only after you confirm.</p>
+      <div class="row">
+        <input id="cal-title" placeholder="Event title">
+        <input id="cal-date" type="date">
+        <button type="button" class="secondary" id="cal-local">Add local calendar event</button>
+      </div>
+      <ul id="cal-list"></ul>
+    </section>
+
+    <section id="saved">
+      <h2>Saved</h2>
+      <div id="saved-body"></div>
+    </section>
+
+    <section id="history">
+      <h2>History</h2>
+      <p class="muted">Shown, unread, skipped, and saved items stay here. Nothing ingested is deleted.</p>
+      <div id="history-body"></div>
+    </section>
+  </main>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const errorEl = $("error");
+
+    async function api(path, body) {
+      const opts = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
+      const res = await fetch(path, opts);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || res.statusText);
+      return data;
+    }
+
+    function itemCard(item, actions) {
+      const el = document.createElement("article");
+      el.className = "card";
+      el.innerHTML = `<div class="kind">${item.kind || "item"} · ${item.source_title || item.source || ""} · ${item.state || ""}</div>
+        <strong>${escapeHtml(item.title || "")}</strong>
+        <p>${escapeHtml(item.excerpt || "")}</p>
+        <p><a href="${item.url}" target="_blank" rel="noopener">Open source</a></p>`;
+      if (actions) {
+        const row = document.createElement("div");
+        row.className = "row";
+        row.innerHTML = actions;
+        el.appendChild(row);
+      }
+      return el;
+    }
+
+    function escapeHtml(value) {
+      return String(value).replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
+    }
+
+    async function refresh() {
+      errorEl.textContent = "";
+      const state = await api("/api/state");
+      $("today").textContent = state.today;
+      $("yt-auth").style.display = state.google_configured ? "inline" : "none";
+      $("cal-auth").style.display = state.google_configured ? "inline" : "none";
+      $("yt-mine").style.display = state.google_configured ? "inline-block" : "none";
+      const catalog = $("catalog");
+      catalog.innerHTML = "";
+      for (const row of state.catalog) {
+        const opt = document.createElement("option");
+        opt.value = row.id;
+        opt.textContent = `${row.title} (${row.category})${row.blocked ? " — unavailable" : ""}`;
+        opt.disabled = !!row.blocked;
+        catalog.appendChild(opt);
+      }
+      $("sub-list").innerHTML = state.subscriptions.map((s) => `<li>${escapeHtml(s.title)} · ${s.kind} · ${s.type}</li>`).join("") || "<li class='muted'>No sources yet.</li>";
+      renderEdition(state);
+      renderComing(state);
+      $("saved-body").innerHTML = "";
+      if (!state.saved.length) $("saved-body").innerHTML = "<p class='muted'>Saved items stay here as the only backlog.</p>";
+      for (const item of state.saved) $("saved-body").appendChild(itemCard(item));
+      $("history-body").innerHTML = "";
+      for (const item of state.history) $("history-body").appendChild(itemCard(item));
+      $("cal-list").innerHTML = (state.calendar_events || []).map((ev) => `<li>${escapeHtml(ev.date)} · ${escapeHtml(ev.title)}</li>`).join("") || "<li class='muted'>No calendar events loaded.</li>";
+      await showNotices(state.notifications || []);
+    }
+
+    function renderEdition(state) {
+      const box = $("edition-body");
+      const edition = state.edition;
+      if (!edition) {
+        box.textContent = "No edition yet.";
+        return;
+      }
+      box.innerHTML = `<p><strong>${escapeHtml(edition.theme || "")}</strong></p><p>${escapeHtml(edition.gist || "")}</p>`;
+      if (edition.catch_up && edition.catch_up.length) {
+        const catchBox = document.createElement("div");
+        catchBox.innerHTML = "<h3>Catch-up</h3>" + edition.catch_up.map((row) => `<p>${escapeHtml(row.line)}</p>`).join("");
+        box.appendChild(catchBox);
+      }
+      for (const group of edition.groups || []) {
+        const wrap = document.createElement("div");
+        wrap.innerHTML = `<h3>${escapeHtml(group.label)}</h3>`;
+        for (const item of group.items || []) {
+          wrap.appendChild(itemCard(item, `<button data-skip="${item.id}">Skip</button><button class="secondary" data-save="${item.id}">Save</button><button class="secondary" data-read="${item.id}">Mark read</button>`));
+        }
+        box.appendChild(wrap);
+      }
+      if (edition.citations && edition.citations.length) {
+        const cites = document.createElement("div");
+        cites.innerHTML = "<h3>Citations</h3><ul>" + edition.citations.map((c) => `<li>${escapeHtml(c.kind)} · <a href="${c.url}" target="_blank" rel="noopener">${escapeHtml(c.title)}</a> · ${escapeHtml(c.source)}</li>`).join("") + "</ul>";
+        box.appendChild(cites);
+      }
+    }
+
+    function renderComing(state) {
+      const box = $("coming-body");
+      const rows = state.coming_up || [];
+      const reminders = new Set((state.reminders || []).map((row) => row.coming_up_id));
+      if (!rows.length) {
+        box.innerHTML = "<p class='muted'>No future dates were named in the current sources.</p>";
+        return;
+      }
+      box.innerHTML = "";
+      for (const row of rows) {
+        const card = document.createElement("div");
+        card.className = "card";
+        const cal = row.on_calendar ? "Already on the calendar" : "Not on the calendar";
+        const reminded = reminders.has(row.id);
+        card.innerHTML = `<div class="kind">${escapeHtml(row.date)}</div>
+          <strong>${escapeHtml(row.title)}</strong>
+          <p>${escapeHtml(row.source)} · <a href="${row.url}" target="_blank" rel="noopener">Item</a></p>
+          <p>${cal}${reminded ? " · Reminder requested" : ""}</p>
+          <div class="row">
+            <button data-remind="${row.id}" data-date="${row.date}" data-title="${escapeHtml(row.title)}">${reminded ? "Reminder requested" : "Remind me"}</button>
+            <button class="secondary" data-write="${row.date}" data-title="${escapeHtml(row.title)}">Add to calendar</button>
+          </div>`;
+        box.appendChild(card);
+      }
+    }
+
+    async function showNotices(notes) {
+      const box = $("notices");
+      // Keep the inbox visible. Marking delivered immediately hid the edition-ready notice.
+      const pending = notes.filter((n) => !n.delivered);
+      box.innerHTML = pending.map((n) => `<div class="card"><strong>${escapeHtml(n.title)}</strong><p>${escapeHtml(n.body)}</p><button class="secondary" data-dismiss="${n.id}">Dismiss</button></div>`).join("");
+      if (!pending.length) return;
+      if (window.Notification && Notification.permission === "default") {
+        try { await Notification.requestPermission(); } catch (e) {}
+      }
+      for (const note of pending) {
+        if (window.Notification && Notification.permission === "granted") {
+          new Notification(note.title, { body: note.body });
+        }
+      }
+    }
+
+    document.body.addEventListener("click", async (event) => {
+      const t = event.target;
+      try {
+        if (t.id === "seed-demo") { await api("/api/demo/seed", {}); await refresh(); }
+        if (t.id === "run-morning") {
+          await api("/api/morning", { rebuild: true });
+          await api("/api/edition/open", {});
+          await refresh();
+        }
+        if (t.id === "add-catalog") { await api("/api/subscriptions/catalog", { catalog_id: $("catalog").value }); await refresh(); }
+        if (t.id === "add-rss") { await api("/api/subscriptions/rss", { url: $("rss-url").value, title: $("rss-title").value, kind: $("rss-kind").value }); await refresh(); }
+        if (t.id === "add-yt") { await api("/api/subscriptions/youtube", { channel: $("yt-channel").value }); await refresh(); }
+        if (t.id === "add-opml") { await api("/api/subscriptions/opml", { xml: $("opml").value }); await refresh(); }
+        if (t.id === "yt-mine") { await api("/api/subscriptions/youtube/mine", {}); await refresh(); }
+        if (t.id === "cal-local") { await api("/api/calendar/local", { title: $("cal-title").value, date: $("cal-date").value }); await refresh(); }
+        if (t.dataset.skip) { await api("/api/items/skip", { id: t.dataset.skip }); await refresh(); }
+        if (t.dataset.save) { await api("/api/items/save", { id: t.dataset.save }); await refresh(); }
+        if (t.dataset.read) { await api("/api/items/read", { id: t.dataset.read }); await refresh(); }
+        if (t.dataset.remind) { await api("/api/reminders", { coming_up_id: t.dataset.remind, date: t.dataset.date, title: t.dataset.title }); await refresh(); }
+        if (t.dataset.dismiss) { await api("/api/notifications/delivered", { id: t.dataset.dismiss }); await refresh(); }
+        if (t.dataset.write) {
+          const ok = confirm(`Add "${t.dataset.title}" on ${t.dataset.write} to the calendar?`);
+          if (!ok) return;
+          await api("/api/calendar/confirm", { title: t.dataset.title, date: t.dataset.write, confirmed: true });
+          await refresh();
+        }
+      } catch (err) {
+        errorEl.textContent = err.message;
+      }
+    });
+
+    refresh().then(async () => {
+      const state = await api("/api/state");
+      if (state.edition && !state.edition.opened) {
+        await api("/api/edition/open", {});
+        await refresh();
+      }
+    }).catch((err) => { errorEl.textContent = err.message; });
+  </script>
+</body>
+</html>
