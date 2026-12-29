@@ -1,6 +1,10 @@
 """Lay out a picked slate into plain cards and real multi-item groups.
 
-Slate selection stays in `pick_reader_slate()`. A real group is either a
+Slate selection stays in `pick_reader_slate()`. When a model is available, it
+assigns the slate to broad categories and any leftover items follow as plain
+cards under one cited note.
+
+Without a model, or when its answer is unusable, a real group is either a
 same-story cluster of two or more items or a refined recent topic shared by
 two or more slate items. Same-story wins over a weaker keyword. Leftovers stay
 as plain cards with no "Other" heading.
@@ -8,12 +12,17 @@ as plain cards with no "Other" heading.
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
+from briefing.edition_categories import categorize_slate, resolve_categorizer
 from briefing.edition_editor_notes import (
+    default_note_writer,
     edition_note_payload,
     group_note_payload,
+    try_cited_note,
     try_editor_note,
+    uncategorized_note_payload,
 )
 from briefing.edition_groups import (
     _cite_group_items,
@@ -31,6 +40,7 @@ from briefing.edition_topic_groups import (
 from briefing.repo.state import StateStore
 
 SMALL_POOL_ITEM_CAP = 12
+CATEGORY_GROUPING = "category"
 
 
 def _story_multi_clusters(items: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
@@ -160,6 +170,45 @@ def build_layout_sections(
     return sections
 
 
+def build_category_sections(
+    slate: list[dict[str, Any]],
+    categorizer: Any,
+) -> list[dict[str, Any]] | None:
+    """Categories first, then leftover items as plain cards with no heading."""
+    result = categorize_slate(slate, categorizer)
+    if result is None:
+        return None
+    categories, leftover = result
+    sections = [
+        _group_record(index, label, members, grouping=CATEGORY_GROUPING)
+        for index, (label, members) in enumerate(categories, start=1)
+    ]
+    if leftover:
+        sections.append(
+            {
+                "kind": "plain",
+                "uncategorized": True,
+                "editor_note": "",
+                "cited_ids": [],
+                "items": leftover,
+            }
+        )
+    return sections
+
+
+def _section_note_payload(section: dict[str, Any]) -> dict[str, Any] | None:
+    items = section.get("items") or []
+    if section.get("kind") == "group":
+        return group_note_payload(str(section["id"]), items)
+    if section.get("uncategorized"):
+        return uncategorized_note_payload(items)
+    return None
+
+
+def section_wants_note(section: dict[str, Any]) -> bool:
+    return section.get("kind") == "group" or bool(section.get("uncategorized"))
+
+
 def apply_layout_notes(
     sections: list[dict[str, Any]],
     *,
@@ -167,40 +216,65 @@ def apply_layout_notes(
 ) -> tuple[list[dict[str, Any]], str]:
     """Attach editor notes. Returns sections and edition-level note."""
     edition_note = ""
-    all_plain = len(sections) == 1 and sections[0].get("kind") == "plain"
-    slate_items = []
-    for section in sections:
-        if section.get("kind") == "plain":
-            slate_items.extend(section.get("items") or [])
-        elif section.get("kind") == "group":
-            slate_items.extend(section.get("items") or [])
+    all_plain = (
+        len(sections) == 1
+        and sections[0].get("kind") == "plain"
+        and not sections[0].get("uncategorized")
+    )
+    writer = default_note_writer() if note_writer is None else note_writer
+    writer = writer or False
 
-    updated: list[dict[str, Any]] = []
-    for section in sections:
+    def fill(section: dict[str, Any]) -> dict[str, Any]:
         row = dict(section)
-        if row.get("kind") == "group":
-            existing = str(row.get("editor_note") or "").strip()
-            if existing:
-                row["editor_note"] = existing
-            else:
-                items = row.get("items") or []
-                note = try_editor_note(
-                    group_note_payload(str(row["id"]), items),
-                    items,
-                    note_writer=note_writer,
-                )
-                row["editor_note"] = note
-        updated.append(row)
+        payload = _section_note_payload(row)
+        if payload is None:
+            return row
+        existing = str(row.get("editor_note") or "").strip()
+        if existing:
+            row["editor_note"] = existing
+            return row
+        note, cited_ids = try_cited_note(
+            payload, row.get("items") or [], note_writer=writer
+        )
+        row["editor_note"] = note
+        if row.get("uncategorized"):
+            row["cited_ids"] = cited_ids
+        return row
+
+    if len(sections) > 1 and writer:
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            updated = list(pool.map(fill, sections))
+    else:
+        updated = [fill(section) for section in sections]
 
     if all_plain:
         items = updated[0].get("items") or []
         edition_note = try_editor_note(
             edition_note_payload(items),
             items,
-            note_writer=note_writer,
+            note_writer=writer,
         )
 
     return updated, edition_note
+
+
+def layout_from_sections(
+    sections: list[dict[str, Any]],
+    slate: list[dict[str, Any]],
+    *,
+    note_writer: Any = None,
+    categorized: bool = False,
+) -> dict[str, Any]:
+    sections, edition_note = apply_layout_notes(sections, note_writer=note_writer)
+    layout = {
+        "sections": sections,
+        "editor_note": edition_note,
+        "groups": [section for section in sections if section.get("kind") == "group"],
+        "small_pool": len(slate) <= SMALL_POOL_ITEM_CAP,
+    }
+    if categorized:
+        layout["grouping"] = CATEGORY_GROUPING
+    return layout
 
 
 def build_edition_layout(
@@ -210,7 +284,14 @@ def build_edition_layout(
     edition_date: str | None = None,
     recent_items: list[dict[str, Any]] | None = None,
     note_writer: Any = None,
+    categorizer: Any = None,
 ) -> dict[str, Any]:
+    sections = build_category_sections(slate, resolve_categorizer(categorizer, note_writer))
+    if sections is not None:
+        return layout_from_sections(
+            sections, slate, note_writer=note_writer, categorized=True
+        )
+
     if recent_items is not None:
         history_rows = recent_items
     elif store is not None and edition_date:
@@ -219,14 +300,7 @@ def build_edition_layout(
         history_rows = list(slate)
 
     sections = build_layout_sections(slate, history_rows, store=store)
-    sections, edition_note = apply_layout_notes(sections, note_writer=note_writer)
-    headed = [section for section in sections if section.get("kind") == "group"]
-    return {
-        "sections": sections,
-        "editor_note": edition_note,
-        "groups": headed,
-        "small_pool": len(slate) <= SMALL_POOL_ITEM_CAP,
-    }
+    return layout_from_sections(sections, slate, note_writer=note_writer)
 
 
 def layout_slate_item_ids(layout: dict[str, Any]) -> list[str]:

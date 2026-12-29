@@ -44,6 +44,8 @@
     .editor-note { font-style: italic; margin: 10px 0 14px; }
     .story-group h3 { margin: 18px 0 6px; }
     .plain-slate .card:first-child { margin-top: 0; }
+    .story-group + .uncategorized { margin-top: 28px; padding-top: 6px; border-top: 1px solid var(--line); }
+    .note-cites { font-size: 0.85rem; margin: -8px 0 12px; }
   </style>
 </head>
 <body>
@@ -522,7 +524,23 @@
         for (const section of sections) {
           if (section.kind === "plain") {
             const wrap = document.createElement("div");
-            wrap.className = "plain-slate";
+            wrap.className = section.uncategorized ? "plain-slate uncategorized" : "plain-slate";
+            if (section.uncategorized && section.editor_note) {
+              const note = document.createElement("p");
+              note.className = "muted editor-note";
+              note.textContent = section.editor_note;
+              wrap.appendChild(note);
+              const cited = new Set(section.cited_ids || []);
+              const links = (section.items || []).filter((item) => cited.has(item.id)).map((item) =>
+                `<a href="${escapeHtml(item.url || "")}" title="${escapeHtml(item.title || "")}" target="_blank" rel="noopener">${escapeHtml(item.source_title || item.source || item.title || "")}</a>`
+              );
+              if (links.length) {
+                const cites = document.createElement("p");
+                cites.className = "muted note-cites";
+                cites.innerHTML = "Sources: " + links.join(" · ");
+                wrap.appendChild(cites);
+              }
+            }
             for (const item of section.items || []) {
               wrap.appendChild(itemCard(item, itemActions(item)));
             }

@@ -39,7 +39,7 @@ FIXTURE_DIR = WEB_DIR / "fixtures"
 
 
 def seed_demo(store: StateStore, base_url: str) -> None:
-    """Seed the agreed RSS catalog and a short slice of the user's YouTube list."""
+    """Seed the agreed RSS catalog, a slice of the user's YouTube list, and news channels."""
     del base_url  # Demo now uses the live catalog and public YouTube upload feeds.
     for row in CATALOG:
         if row.get("blocked"):

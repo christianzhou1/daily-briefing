@@ -190,6 +190,7 @@ def test_demo_seed_uses_catalog_and_top_youtube(tmp_path: Path):
     assert "Pitchfork" in titles
     assert "Ontario Newsroom" in titles
     assert "City of Toronto" in titles
+    assert {"CTV News", "CNN", "Fox News"} <= titles
     assert "CBC Toronto" not in titles
     assert "Demo Articles" not in titles
     for channel in DEMO_YOUTUBE:
