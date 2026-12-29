@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>Demo Articles</title>
+    <item>
+      <title>Council sets a budget vote for January 15, 2027</title>
+      <link>https://example.local/articles/budget-vote</link>
+      <description>The city council said the budget vote is scheduled for January 15, 2027.</description>
+      <pubDate>Mon, 28 Dec 2026 12:00:00 GMT</pubDate>
+    </item>
+    <item>
+      <title>Harbor repairs start after the holiday</title>
+      <link>https://example.local/articles/harbor</link>
+      <description>Crews will inspect the harbor wall this week.</description>
+      <pubDate>Sun, 27 Dec 2026 12:00:00 GMT</pubDate>
+    </item>
+    <item>
+      <title>Streetcar detour posted for King Street</title>
+      <link>https://example.local/articles/streetcar</link>
+      <description>The detour notice lists replacement buses and stop changes.</description>
+      <pubDate>Sat, 26 Dec 2026 12:00:00 GMT</pubDate>
+    </item>
+    <item>
+      <title>Library extends evening hours</title>
+      <link>https://example.local/articles/library-hours</link>
+      <description>Evening hours now run later on weeknights.</description>
+      <pubDate>Fri, 25 Dec 2026 12:00:00 GMT</pubDate>
+    </item>
+  </channel>
+</rss>

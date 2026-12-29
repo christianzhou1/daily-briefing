@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>Demo Newsletter</title>
+    <item>
+      <title>Weekly note: library hours and a March 3, 2027 reading</title>
+      <link>https://example.local/newsletters/week-52</link>
+      <description>The library listed a public reading on March 3, 2027, and posted holiday hours.</description>
+      <pubDate>Mon, 28 Dec 2026 08:00:00 GMT</pubDate>
+    </item>
+  </channel>
+</rss>
