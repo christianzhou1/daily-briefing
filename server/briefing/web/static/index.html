@@ -36,6 +36,11 @@
     table.history-table { width: 100%; border-collapse: collapse; font-size: 0.95rem; }
     table.history-table th, table.history-table td { text-align: left; border-bottom: 1px solid var(--line); padding: 6px 8px 6px 0; vertical-align: top; }
     .story-cites { margin: 6px 0 0; padding-left: 18px; }
+    .history-row { display: flex; justify-content: space-between; gap: 12px; padding: 7px 0; border-bottom: 1px solid var(--line); }
+    .history-row .meta { font-size: 0.85rem; color: var(--muted); }
+    .state-picks { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 12px; }
+    .state-picks button { background: #fff; color: var(--ink); }
+    .state-picks button.selected { background: var(--ink); color: #fff; }
   </style>
 </head>
 <body>
@@ -119,13 +124,21 @@
       <p class="muted">Shown, unread, skipped, saved, and unseen items stay here. Nothing ingested is deleted. Skip only removes an item from later slates.</p>
       <div id="history-views"></div>
       <h3>Items</h3>
+      <div id="history-counts"></div>
       <div id="history-body"></div>
+      <div class="row" id="history-actions"></div>
     </section>
   </main>
   <script>
     const $ = (id) => document.getElementById(id);
     const errorEl = $("error");
     let selectedTopic = null;
+    let historyFilter = "";
+    let historyExpanded = false;
+    let sharedExpanded = false;
+    let exclusiveExpanded = false;
+    let topicDaysExpanded = false;
+    const TOPIC_DAY_PREVIEW = 14;
 
     async function api(path, body) {
       const opts = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
@@ -178,9 +191,7 @@
       if (!state.saved.length) $("saved-body").innerHTML = "<p class='muted'>Saved items stay here as the only backlog.</p>";
       for (const item of state.saved) $("saved-body").appendChild(itemCard(item));
       renderHistoryViews(state.history_views || {});
-      $("history-body").innerHTML = "";
-      if (!(state.history || []).length) $("history-body").innerHTML = "<p class='muted'>No items in history yet.</p>";
-      for (const item of state.history || []) $("history-body").appendChild(itemCard(item));
+      await renderHistoryItems(state.history_list || {});
       $("cal-list").innerHTML = (state.calendar_events || []).map((ev) => `<li>${escapeHtml(ev.date)} · ${escapeHtml(ev.title)}</li>`).join("") || "<li class='muted'>No calendar events loaded.</li>";
       await showNotices(state.notifications || []);
     }
@@ -188,6 +199,7 @@
     function renderHistoryViews(views) {
       const box = $("history-views");
       box.innerHTML = "";
+      if (!(views.item_count || 0)) return;
       if (views.empty_reason) {
         const note = document.createElement("p");
         note.className = "muted";
@@ -196,8 +208,84 @@
       }
       box.appendChild(renderTopicVolume(views.topic_volume || {}));
       box.appendChild(renderSourceHistory(views.sources || {}));
-      box.appendChild(renderShared(views.shared || {}));
-      box.appendChild(renderExclusive(views.exclusive || {}));
+      box.appendChild(renderShared(views.shared || {}, views.story_preview_limit || 3));
+      box.appendChild(renderExclusive(views.exclusive || {}, views.story_preview_limit || 3));
+    }
+
+    async function renderHistoryItems(listing) {
+      const countsBox = $("history-counts");
+      const body = $("history-body");
+      const actions = $("history-actions");
+      countsBox.innerHTML = "";
+      body.innerHTML = "";
+      actions.innerHTML = "";
+      let data = listing || {};
+      if (historyFilter || historyExpanded) {
+        const params = new URLSearchParams();
+        if (historyFilter) params.set("state", historyFilter);
+        if (historyExpanded) params.set("expand", "1");
+        data = await api("/api/history?" + params.toString());
+      }
+      if (!(data.item_count || 0)) {
+        body.innerHTML = "<p class='muted'>No items in history yet.</p>";
+        return;
+      }
+      const counts = data.counts || {};
+      const picks = document.createElement("div");
+      picks.className = "state-picks";
+      const allBtn = document.createElement("button");
+      allBtn.type = "button";
+      allBtn.dataset.historyState = "";
+      allBtn.className = historyFilter ? "" : "selected";
+      allBtn.textContent = `All · ${data.item_count}`;
+      picks.appendChild(allBtn);
+      for (const name of ["unseen", "shown", "read", "skipped", "saved"]) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.dataset.historyState = name;
+        btn.className = historyFilter === name ? "selected" : "";
+        btn.textContent = `${name} · ${counts[name] || 0}`;
+        picks.appendChild(btn);
+      }
+      countsBox.appendChild(picks);
+      const note = document.createElement("p");
+      note.className = "muted";
+      const shown = data.returned_count || 0;
+      const matched = data.matched_count || 0;
+      note.textContent = data.compact
+        ? `Showing ${shown} of ${matched} ${historyFilter || "recent"} items. Nothing ingested is deleted.`
+        : `${matched} ${historyFilter || ""} items.`.replace("  ", " ");
+      countsBox.appendChild(note);
+      if (!(data.history || []).length) {
+        body.innerHTML = "<p class='muted'>No items match this filter.</p>";
+      }
+      for (const item of data.history || []) body.appendChild(historyRow(item));
+      if (data.compact) {
+        const more = document.createElement("button");
+        more.type = "button";
+        more.className = "secondary";
+        more.id = "history-expand";
+        more.textContent = `Show all ${matched} items`;
+        actions.appendChild(more);
+      } else if (historyExpanded && matched > (data.recent_limit || 8)) {
+        const less = document.createElement("button");
+        less.type = "button";
+        less.className = "secondary";
+        less.id = "history-collapse";
+        less.textContent = "Show recent slice";
+        actions.appendChild(less);
+      }
+    }
+
+    function historyRow(item) {
+      const el = document.createElement("div");
+      el.className = "history-row";
+      el.innerHTML = `<div>
+          <div class="meta">${escapeHtml(item.kind || "item")} · ${escapeHtml(item.source_title || item.source || "")} · ${escapeHtml(item.state || "")}${item.day ? " · " + escapeHtml(item.day) : ""}</div>
+          <strong>${escapeHtml(item.title || "")}</strong>
+        </div>
+        <a href="${item.url}" target="_blank" rel="noopener">Open</a>`;
+      return el;
     }
 
     function renderTopicVolume(volume) {
@@ -234,20 +322,38 @@
       caption.className = "muted";
       caption.textContent = `Daily items for “${chosen.topic}” in America/Toronto.`;
       wrap.appendChild(caption);
+      const allDaily = chosen.daily || [];
+      const daily = (!topicDaysExpanded && allDaily.length > TOPIC_DAY_PREVIEW)
+        ? allDaily.slice(-TOPIC_DAY_PREVIEW)
+        : allDaily;
       if (volume.enough_history) {
-        wrap.appendChild(topicBars(chosen.daily || []));
+        wrap.appendChild(topicBars(daily));
+      }
+      if (daily.length < allDaily.length) {
+        const note = document.createElement("p");
+        note.className = "muted";
+        note.textContent = `Showing the last ${daily.length} of ${allDaily.length} days.`;
+        wrap.appendChild(note);
       }
       const table = document.createElement("table");
       table.className = "history-table";
       table.innerHTML = "<thead><tr><th>Day</th><th>Items</th></tr></thead>";
       const body = document.createElement("tbody");
-      for (const row of chosen.daily || []) {
+      for (const row of daily) {
         const tr = document.createElement("tr");
         tr.innerHTML = `<td>${escapeHtml(row.day)}</td><td>${row.count}</td>`;
         body.appendChild(tr);
       }
       table.appendChild(body);
       wrap.appendChild(table);
+      if (allDaily.length > TOPIC_DAY_PREVIEW) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "secondary";
+        btn.id = "topic-days-expand";
+        btn.textContent = topicDaysExpanded ? "Show recent days" : `Show all ${allDaily.length} days`;
+        wrap.appendChild(btn);
+      }
       return wrap;
     }
 
@@ -308,7 +414,39 @@
       return wrap;
     }
 
-    function renderShared(block) {
+    function flattenStories(weeks) {
+      const stories = [];
+      for (const week of weeks || []) {
+        for (const story of week.stories || []) stories.push({ week: week.week, story });
+      }
+      return stories;
+    }
+
+    function appendCappedStories(wrap, weeks, expanded, expandId, previewLimit) {
+      const rows = flattenStories(weeks);
+      const cap = previewLimit || 3;
+      const limit = expanded ? rows.length : cap;
+      let lastWeek = null;
+      for (const row of rows.slice(0, limit)) {
+        if (row.week !== lastWeek) {
+          const heading = document.createElement("p");
+          heading.innerHTML = `<strong>${escapeHtml(row.week)}</strong>`;
+          wrap.appendChild(heading);
+          lastWeek = row.week;
+        }
+        wrap.appendChild(storyCard(row.story));
+      }
+      if (rows.length > cap) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "secondary";
+        btn.id = expandId;
+        btn.textContent = expanded ? "Show fewer stories" : `Show all ${rows.length} stories`;
+        wrap.appendChild(btn);
+      }
+    }
+
+    function renderShared(block, previewLimit) {
       const wrap = document.createElement("div");
       wrap.className = "history-block";
       wrap.innerHTML = "<h3>Shared coverage</h3><p class='muted'>Stories two or more of your sources covered in the same week.</p>";
@@ -318,16 +456,11 @@
         note.textContent = block.empty_reason;
         wrap.appendChild(note);
       }
-      for (const week of block.weeks || []) {
-        const heading = document.createElement("p");
-        heading.innerHTML = `<strong>${escapeHtml(week.week)}</strong>`;
-        wrap.appendChild(heading);
-        for (const story of week.stories || []) wrap.appendChild(storyCard(story));
-      }
+      appendCappedStories(wrap, block.weeks || [], sharedExpanded, "shared-expand", previewLimit);
       return wrap;
     }
 
-    function renderExclusive(block) {
+    function renderExclusive(block, previewLimit) {
       const wrap = document.createElement("div");
       wrap.className = "history-block";
       wrap.innerHTML = `<h3>Exclusive coverage</h3><p class='muted'>Stories only one of your sources covered, after a ${block.wait_days || 2}-day wait.</p>`;
@@ -343,12 +476,7 @@
         held.textContent = `${block.held.length} recent ${block.held.length === 1 ? "story is" : "stories are"} still in the wait window.`;
         wrap.appendChild(held);
       }
-      for (const week of block.weeks || []) {
-        const heading = document.createElement("p");
-        heading.innerHTML = `<strong>${escapeHtml(week.week)}</strong>`;
-        wrap.appendChild(heading);
-        for (const story of week.stories || []) wrap.appendChild(storyCard(story));
-      }
+      appendCappedStories(wrap, block.weeks || [], exclusiveExpanded, "exclusive-expand", previewLimit);
       return wrap;
     }
 
@@ -450,6 +578,12 @@
         if (t.id === "yt-mine") { await api("/api/subscriptions/youtube/mine", {}); await refresh(); }
         if (t.id === "cal-local") { await api("/api/calendar/local", { title: $("cal-title").value, date: $("cal-date").value }); await refresh(); }
         if (t.dataset.topic) { selectedTopic = t.dataset.topic; await refresh(); return; }
+        if (t.dataset.historyState !== undefined) { historyFilter = t.dataset.historyState; historyExpanded = false; await refresh(); return; }
+        if (t.id === "history-expand") { historyExpanded = true; await refresh(); return; }
+        if (t.id === "history-collapse") { historyExpanded = false; await refresh(); return; }
+        if (t.id === "shared-expand") { sharedExpanded = !sharedExpanded; await refresh(); return; }
+        if (t.id === "exclusive-expand") { exclusiveExpanded = !exclusiveExpanded; await refresh(); return; }
+        if (t.id === "topic-days-expand") { topicDaysExpanded = !topicDaysExpanded; await refresh(); return; }
         if (t.dataset.skip) { await api("/api/items/skip", { id: t.dataset.skip }); await refresh(); }
         if (t.dataset.save) { await api("/api/items/save", { id: t.dataset.save }); await refresh(); }
         if (t.dataset.read) { await api("/api/items/read", { id: t.dataset.read }); await refresh(); }

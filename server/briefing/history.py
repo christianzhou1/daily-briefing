@@ -25,6 +25,8 @@ MIN_TREND_DAYS = 4
 TOP_TOPIC_LIMIT = 12
 SOURCE_TOPIC_LIMIT = 5
 CLUSTER_WINDOW_DAYS = 7
+HISTORY_RECENT_LIMIT = 8
+STORY_PREVIEW_LIMIT = 3
 
 # Function words plus a few headline fillers that would otherwise dominate counts.
 STOPWORDS = frozenset(
@@ -41,10 +43,14 @@ STOPWORDS = frozenset(
     monday tuesday wednesday thursday friday saturday sunday
     january february march april june july august september october november december
     jan feb mar apr jun jul aug sep sept oct nov dec
+    ago year years first one day days good comments people
+    week weeks hour hours minute minutes month months
     """.split()
 )
 
-TOKEN_RE = re.compile(r"[A-Za-z][A-Za-z0-9'-]{1,}")
+TOKEN_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9'-]{1,}")
+# YouTube channel pages label uploads as "1d ago", "2w ago", "1mo ago".
+AGE_FRAGMENT_RE = re.compile(r"^\d+(s|m|h|d|w|mo|y)$")
 
 
 def toronto_now(now: datetime | None = None) -> datetime:
@@ -95,7 +101,7 @@ def tokenize(text: str) -> list[str]:
         word = match.group(0).lower().strip("'-")
         if len(word) < 3 or word in STOPWORDS:
             continue
-        if word.isdigit():
+        if word.isdigit() or AGE_FRAGMENT_RE.match(word):
             continue
         tokens.append(word)
     return tokens
@@ -545,6 +551,60 @@ def exclusive_coverage(rows: list[dict[str, Any]], *, now: datetime) -> dict[str
     }
 
 
+def compact_history_item(item: dict[str, Any], *, now: datetime | None = None) -> dict[str, Any]:
+    current = toronto_now(now)
+    day = item.get("_day")
+    if not day:
+        parsed = item_day(item, now=current)
+        day = parsed.isoformat() if parsed else None
+    return {
+        "id": item.get("id"),
+        "title": item.get("title") or "",
+        "url": item.get("url") or "",
+        "source": item.get("source") or "",
+        "source_title": item.get("source_title") or item.get("source") or "",
+        "kind": item.get("kind") or "article",
+        "state": item.get("state") or "",
+        "published_at": item.get("published_at") or "",
+        "day": day,
+    }
+
+
+def history_item_list(
+    store: StateStore,
+    *,
+    now: datetime | None = None,
+    expand: bool = False,
+    state: str | None = None,
+    limit: int | None = None,
+) -> dict[str, Any]:
+    """Compact default item list. Stored items are never dropped."""
+    current = toronto_now(now)
+    rows = history_items(store)
+    counts = {name: 0 for name in ("unseen", "shown", "read", "skipped", "saved")}
+    for row in rows:
+        key = row.get("state") or "unseen"
+        counts[key] = counts.get(key, 0) + 1
+    wanted = (state or "").strip()
+    filtered = [row for row in rows if row.get("state") == wanted] if wanted else rows
+    cap = limit
+    if cap is None:
+        cap = None if expand else HISTORY_RECENT_LIMIT
+    sliced = filtered if cap is None else filtered[: max(0, cap)]
+    compact = cap is not None and len(filtered) > len(sliced)
+    return {
+        "history": [compact_history_item(row, now=current) for row in sliced],
+        "item_count": len(rows),
+        "matched_count": len(filtered),
+        "returned_count": len(sliced),
+        "counts": counts,
+        "compact": compact,
+        "filter_state": wanted,
+        "recent_limit": HISTORY_RECENT_LIMIT,
+        "expand": bool(expand) or cap is None,
+    }
+
+
 def history_views(store: StateStore, *, now: datetime | None = None) -> dict[str, Any]:
     current = toronto_now(now)
     rows = _history_rows(store, now=current)
@@ -568,4 +628,5 @@ def history_views(store: StateStore, *, now: datetime | None = None) -> dict[str
         "sources": source_history(store, rows, now=current),
         "shared": shared_coverage(rows),
         "exclusive": exclusive_coverage(rows, now=current),
+        "story_preview_limit": STORY_PREVIEW_LIMIT,
     }

@@ -28,9 +28,9 @@ from briefing.google_oauth import (
 )
 from briefing.morning_mvp import run_morning
 from briefing.push import mark_delivered, request_reminder
-from briefing.history import history_views
+from briefing.history import history_item_list, history_views
 from briefing.repo.state import StateStore
-from briefing.skip_memory import history_items, mark_shown, read_item, save_item, saved_items, skip_item
+from briefing.skip_memory import mark_shown, read_item, save_item, saved_items, skip_item
 from briefing.subscriptions import add_catalog_source, add_rss_feed, add_youtube_channel, import_opml
 
 WEB_DIR = Path(__file__).resolve().parent
@@ -52,6 +52,8 @@ def seed_demo(store: StateStore, base_url: str) -> None:
             title=channel["title"],
             channel_id=channel["channel_id"],
         )
+    store.data["demo"] = True
+    store.save()
 
 
 class ReaderApp:
@@ -75,7 +77,7 @@ class ReaderApp:
             "subscriptions": self.store.subscriptions(),
             "edition": edition,
             "saved": saved_items(self.store),
-            "history": history_items(self.store),
+            "history_list": history_item_list(self.store),
             "history_views": history_views(self.store),
             "coming_up": (edition or {}).get("coming_up") or [],
             "notifications": list(self.store.data.get("notifications") or []),
@@ -155,11 +157,22 @@ def make_handler(app: ReaderApp):
                     self._json(200, app.snapshot())
                 return
             if path == "/api/history":
+                query = parse_qs(parsed.query)
+                expand = (query.get("expand") or ["0"])[0] in {"1", "true", "yes"}
+                state = (query.get("state") or [""])[0].strip() or None
+                limit_raw = (query.get("limit") or [""])[0].strip()
+                limit = int(limit_raw) if limit_raw.isdigit() else None
                 with app.lock:
+                    listing = history_item_list(
+                        app.store,
+                        expand=expand,
+                        state=state,
+                        limit=limit,
+                    )
                     self._json(
                         200,
                         {
-                            "history": history_items(app.store),
+                            **listing,
                             "history_views": history_views(app.store),
                         },
                     )

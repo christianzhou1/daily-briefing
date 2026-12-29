@@ -25,6 +25,8 @@ DEFAULT_STATE: dict[str, Any] = {
     "youtube_token": None,
     "calendar_token": None,
     "gaps": [],
+    "demo": False,
+    "demo_history_applied": False,
 }
 
 
