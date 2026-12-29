@@ -1,9 +1,8 @@
-"""Build a finite grouped morning edition from unseen items.
+"""Build a finite morning edition from unseen items.
 
-The reader picks a finite newest-first slate, then groups those items by
-recent topic volume from stored history, cites them, and adds a one-line
-catch-up for sources that
-still have unseen items off the slate.
+The reader picks a finite newest-first slate, lays out plain cards and real
+multi-item groups, optionally adds short editor's notes, cites the slate, and
+adds per-source catch-up for items not on the slate.
 """
 
 from __future__ import annotations
@@ -15,7 +14,19 @@ from zoneinfo import ZoneInfo
 
 from briefing.coming_up import coming_up_from_items, parse_today
 from briefing.config import CuratorConfig
-from briefing.edition_topic_groups import group_slate_by_topic_volume
+from briefing.edition_categories import resolve_categorizer
+from briefing.edition_editor_notes import default_note_writer
+from briefing.edition_layout import (
+    apply_layout_notes,
+    build_category_sections,
+    build_edition_layout,
+    layout_from_sections,
+    layout_is_current,
+    layout_slate_item_ids,
+    section_wants_note,
+    writes_reports,
+)
+from briefing.edition_reports import REPORT_VERSION
 from briefing.repo.state import StateStore
 from briefing.skip_memory import candidate_items
 
@@ -27,6 +38,16 @@ def edition_date_now(now: datetime | None = None) -> str:
     return current.date().isoformat()
 
 
+def _note_writer_arg(*, namer: Any = None, note_writer: Any = None) -> Any:
+    if note_writer is not None:
+        return note_writer
+    if namer is False:
+        return False
+    if callable(namer):
+        return namer
+    return None
+
+
 def group_items(
     items: list[dict[str, Any]],
     *,
@@ -34,14 +55,17 @@ def group_items(
     edition_date: str | None = None,
     recent_items: list[dict[str, Any]] | None = None,
     namer: Any = None,
-) -> list[dict[str, Any]]:
-    """Group a picked slate by recent topic volume. Slate selection runs first."""
-    return group_slate_by_topic_volume(
+    note_writer: Any = None,
+    categorizer: Any = None,
+) -> dict[str, Any]:
+    """Lay out a picked slate into sections and headed groups. Selection runs first."""
+    return build_edition_layout(
         items,
         store=store,
         edition_date=edition_date,
         recent_items=recent_items,
-        namer=namer,
+        note_writer=_note_writer_arg(namer=namer, note_writer=note_writer),
+        categorizer=categorizer,
     )
 
 
@@ -102,6 +126,127 @@ def cite_items(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     ]
 
 
+def _edition_has_editor_notes(edition: dict[str, Any]) -> bool:
+    layout = edition.get("layout") or {}
+    if str(layout.get("editor_note") or "").strip():
+        return True
+    for section in layout.get("sections") or []:
+        if str(section.get("editor_note") or "").strip():
+            return True
+    return False
+
+
+def _edition_notes_complete(edition: dict[str, Any]) -> bool:
+    layout = edition.get("layout") or {}
+    sections = list(layout.get("sections") or [])
+    noted = [section for section in sections if section_wants_note(section)]
+    if noted:
+        return all(str(section.get("editor_note") or "").strip() for section in noted)
+    if len(sections) == 1 and sections[0].get("kind") == "plain":
+        return bool(
+            str(layout.get("editor_note") or edition.get("editor_note") or "").strip()
+        )
+    return _edition_has_editor_notes(edition)
+
+
+def _edition_has_layout_sections(edition: dict[str, Any]) -> bool:
+    layout = edition.get("layout") or {}
+    return bool(layout.get("sections"))
+
+
+def enrich_stored_edition(
+    edition: dict[str, Any],
+    *,
+    store: StateStore | None = None,
+    edition_date: str | None = None,
+    note_writer: Any = None,
+    categorizer: Any = None,
+) -> tuple[dict[str, Any], bool]:
+    """Attach layout and/or notes to a stored edition without changing its slate."""
+    slate = list(edition.get("items") or [])
+    if not slate:
+        return edition, False
+
+    has_layout = _edition_has_layout_sections(edition)
+    has_notes = _edition_has_editor_notes(edition)
+    notes_complete = _edition_notes_complete(edition)
+    writer = _note_writer_arg(note_writer=note_writer)
+
+    # A fallback or outdated layout gets another chance at model grouping.
+    # A current categorized layout is final for that edition.
+    if not layout_is_current(edition.get("layout") or {}):
+        sections = build_category_sections(slate, resolve_categorizer(categorizer, writer))
+        if sections is not None:
+            layout = layout_from_sections(
+                sections, slate, note_writer=writer, categorized=True
+            )
+            return {**edition, "layout": layout, "groups": layout["groups"], "editor_note": ""}, True
+
+    # Older notes become cited reports; the slate and groups stay as they are.
+    stored = edition.get("layout") or {}
+    if layout_is_current(stored) and stored.get("report_version") != REPORT_VERSION:
+        reporter = default_note_writer() if writer is None else writer
+        if writes_reports(reporter):
+            sections, _ = apply_layout_notes(
+                list(stored.get("sections") or []), note_writer=reporter, rewrite=True
+            )
+            if any(row.get("report") for row in sections):
+                layout = {
+                    **stored,
+                    "sections": sections,
+                    "groups": [row for row in sections if row.get("kind") == "group"],
+                    "report_version": REPORT_VERSION,
+                }
+                return {**edition, "layout": layout, "groups": layout["groups"]}, True
+            return edition, False
+
+    if has_layout and notes_complete:
+        return edition, False
+
+    updated = dict(edition)
+    if not has_layout:
+        layout = build_edition_layout(
+            slate,
+            store=store,
+            edition_date=edition_date,
+            note_writer=False if has_notes else writer,
+            categorizer=False,
+        )
+        if has_notes:
+            layout = dict(layout)
+            preserved = str(
+                (edition.get("layout") or {}).get("editor_note")
+                or edition.get("editor_note")
+                or ""
+            ).strip()
+            layout["editor_note"] = preserved
+        updated["layout"] = layout
+        updated["groups"] = layout.get("groups") or []
+        updated["editor_note"] = layout.get("editor_note") or ""
+    elif not notes_complete:
+        layout = dict(edition.get("layout") or {})
+        sections, edition_note = apply_layout_notes(
+            list(layout.get("sections") or []), note_writer=writer
+        )
+        if not edition_note:
+            edition_note = str(
+                layout.get("editor_note") or edition.get("editor_note") or ""
+            ).strip()
+        layout["sections"] = sections
+        layout["editor_note"] = edition_note
+        layout["groups"] = [row for row in sections if row.get("kind") == "group"]
+        updated["layout"] = layout
+        updated["groups"] = layout["groups"]
+        updated["editor_note"] = edition_note
+
+    expected_ids = [item["id"] for item in slate]
+    found_ids = layout_slate_item_ids(updated.get("layout") or {})
+    if sorted(found_ids) != sorted(expected_ids):
+        return edition, False
+
+    return updated, True
+
+
 def pick_reader_slate(items: list[dict[str, Any]], config: CuratorConfig) -> list[dict[str, Any]]:
     """Newest unseen items, with the same source cap for RSS and YouTube.
 
@@ -155,12 +300,23 @@ def build_edition(
     edition_date: str | None = None,
     calendar_events: list[dict[str, Any]] | None = None,
     namer: Any = None,
+    note_writer: Any = None,
+    categorizer: Any = None,
 ) -> dict[str, Any]:
     edition_date = edition_date or edition_date_now()
     existing = store.data["editions"].get(edition_date)
     if existing:
-        # Reload keeps the stored groups and names. Naming runs once per date.
-        return existing
+        enriched, changed = enrich_stored_edition(
+            existing,
+            store=store,
+            edition_date=edition_date,
+            note_writer=_note_writer_arg(namer=namer, note_writer=note_writer),
+            categorizer=categorizer,
+        )
+        if changed:
+            store.data["editions"][edition_date] = enriched
+            store.save()
+        return enriched
 
     candidates = candidate_items(store)
     pool_size = len(candidates)
@@ -199,17 +355,22 @@ def build_edition(
     events = calendar_events if calendar_events is not None else list(store.data.get("calendar_events") or [])
     coming = attach_calendar(coming, events)
 
+    layout = group_items(
+        slate,
+        store=store,
+        edition_date=edition_date,
+        namer=namer,
+        note_writer=note_writer,
+        categorizer=categorizer,
+    )
     edition = {
         "edition_date": edition_date,
         "status": "ready",
         "theme": theme,
         "gist": gist,
-        "groups": group_items(
-            slate,
-            store=store,
-            edition_date=edition_date,
-            namer=namer,
-        ),
+        "layout": layout,
+        "groups": layout.get("groups") or [],
+        "editor_note": layout.get("editor_note") or "",
         "items": slate,
         "citations": cite_items(slate),
         "catch_up": catch_up,

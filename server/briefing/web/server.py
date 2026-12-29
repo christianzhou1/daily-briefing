@@ -39,7 +39,7 @@ FIXTURE_DIR = WEB_DIR / "fixtures"
 
 
 def seed_demo(store: StateStore, base_url: str) -> None:
-    """Seed the agreed RSS catalog and a short slice of the user's YouTube list."""
+    """Seed the agreed RSS catalog, a slice of the user's YouTube list, and news channels."""
     del base_url  # Demo now uses the live catalog and public YouTube upload feeds.
     for row in CATALOG:
         if row.get("blocked"):
@@ -101,6 +101,15 @@ def _edition_with_live_states(store: StateStore, edition: dict[str, Any]) -> dic
         {**group, "items": [live(item) for item in group.get("items") or []]}
         for group in edition.get("groups") or []
     ]
+    layout = edition.get("layout")
+    if isinstance(layout, dict):
+        sections = []
+        for section in layout.get("sections") or []:
+            row = dict(section)
+            if row.get("items"):
+                row["items"] = [live(item) for item in row["items"]]
+            sections.append(row)
+        edition["layout"] = {**layout, "sections": sections}
     return edition
 
 

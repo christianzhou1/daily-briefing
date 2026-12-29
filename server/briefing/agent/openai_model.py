@@ -128,6 +128,7 @@ def complete_json(
                     {"role": "developer", "content": system},
                     {"role": "user", "content": user},
                 ],
+                text={"format": {"type": "json_object"}},
             )
             parts: list[str] = []
             for item in resp.output or []:

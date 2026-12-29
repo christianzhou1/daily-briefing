@@ -2,6 +2,7 @@
 
 The YouTube channels are from Christian's relevancy-sorted subscription list,
 picked from the top of that list for pop culture, commentary, and music.
+Three official news channels were added at his request and have no rank.
 Channel ids come from each channel's public canonical URL so demo ingest can
 use the public upload feed without an API key.
 """
@@ -22,4 +23,7 @@ DEMO_YOUTUBE: list[dict[str, str]] = [
         "channel_id": "UC5UYMeKfZbFYnLHzoTJB1xA",
         "rank": "22",
     },
+    {"title": "CTV News", "handle": "CTVNews", "channel_id": "UCi7Zk9baY1tvdlgxIML8MXg"},
+    {"title": "CNN", "handle": "CNN", "channel_id": "UCupvZG-5ko_eiXAupbDfxWw"},
+    {"title": "Fox News", "handle": "FoxNews", "channel_id": "UCXIJgqnII2ZOINSWNOGFThA"},
 ]

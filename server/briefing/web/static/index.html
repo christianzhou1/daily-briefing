@@ -41,6 +41,17 @@
     .state-picks { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 12px; }
     .state-picks button { background: #fff; color: var(--ink); }
     .state-picks button.selected { background: var(--ink); color: #fff; }
+    .editor-note { font-style: italic; margin: 10px 0 14px; }
+    .story-group h3 { margin: 18px 0 6px; }
+    .plain-slate .card:first-child { margin-top: 0; }
+    .story-group + .uncategorized { margin-top: 28px; padding-top: 6px; border-top: 1px solid var(--line); }
+    .note-cites { font-size: 0.85rem; margin: -8px 0 12px; }
+    .report { margin: 10px 0 16px; padding-left: 14px; border-left: 3px solid var(--line); max-width: 72ch; }
+    .report p { margin: 0 0 10px; line-height: 1.6; }
+    .report p:last-child { margin-bottom: 0; }
+    .cite { font: 0.75rem/1 system-ui, sans-serif; white-space: nowrap; color: var(--muted); }
+    .cite a { text-decoration: none; }
+    .cite a:hover, .cite a:focus { text-decoration: underline; }
   </style>
 </head>
 <body>
@@ -162,6 +173,54 @@
         el.appendChild(row);
       }
       return el;
+    }
+
+    function reportBlock(section) {
+      const items = section.items || [];
+      const byId = new Map(items.map((item) => [item.id, item]));
+      const nameOf = (item) => item.source_title || item.source || "Source";
+      const totals = {}, seen = {}, labels = {};
+      for (const item of items) totals[nameOf(item)] = (totals[nameOf(item)] || 0) + 1;
+      for (const item of items) {
+        const name = nameOf(item);
+        seen[name] = (seen[name] || 0) + 1;
+        labels[item.id] = totals[name] > 1 ? `${name} ${seen[name]}` : name;
+      }
+      const block = document.createElement("div");
+      block.className = "report";
+      let para = null, current = null;
+      for (const sentence of section.report) {
+        if (!para || sentence.paragraph !== current) {
+          para = document.createElement("p");
+          current = sentence.paragraph;
+          block.appendChild(para);
+        } else {
+          para.append(" ");
+        }
+        para.append(sentence.text);
+        const cited = (sentence.cited_ids || []).map((id) => byId.get(id)).filter(Boolean);
+        if (!cited.length) continue;
+        const cite = document.createElement("span");
+        cite.className = "cite";
+        cite.append("[");
+        cited.forEach((item, index) => {
+          if (index) cite.append(", ");
+          const safe = /^https?:\/\//i.test(item.url || "");
+          const el = document.createElement(safe ? "a" : "span");
+          el.textContent = labels[item.id];
+          el.title = item.title || "";
+          if (safe) {
+            el.href = item.url;
+            el.target = "_blank";
+            el.rel = "noopener";
+            el.setAttribute("aria-label", `Source: ${labels[item.id]}, ${item.title || ""}`);
+          }
+          cite.appendChild(el);
+        });
+        cite.append("]");
+        para.append("\u00a0", cite);
+      }
+      return block;
     }
 
     function escapeHtml(value) {
@@ -500,22 +559,77 @@
         return;
       }
       box.innerHTML = `<p><strong>${escapeHtml(edition.theme || "")}</strong></p><p>${escapeHtml(edition.gist || "")}</p>`;
+      const editionNote = (edition.layout && edition.layout.editor_note) || edition.editor_note || "";
+      if (editionNote) {
+        const note = document.createElement("p");
+        note.className = "muted editor-note";
+        note.textContent = editionNote;
+        box.appendChild(note);
+      }
       if (edition.catch_up && edition.catch_up.length) {
         const catchBox = document.createElement("div");
         catchBox.innerHTML = "<h3>Catch-up</h3>" + edition.catch_up.map((row) => `<p>${escapeHtml(row.line)}</p>`).join("");
         box.appendChild(catchBox);
       }
-      for (const group of edition.groups || []) {
-        const wrap = document.createElement("div");
-        wrap.className = "story-group";
-        const cited = group.cited_line
-          ? `<p class="muted cited-line">${escapeHtml(group.cited_line)}</p>`
-          : "";
-        wrap.innerHTML = `<h3>${escapeHtml(group.label || "")}</h3>${cited}`;
-        for (const item of group.items || []) {
-          wrap.appendChild(itemCard(item, `<button data-skip="${item.id}">Skip</button><button class="secondary" data-save="${item.id}">Save</button><button class="secondary" data-read="${item.id}">Mark read</button>`));
+      const itemActions = (item) =>
+        `<button data-skip="${item.id}">Skip</button><button class="secondary" data-save="${item.id}">Save</button><button class="secondary" data-read="${item.id}">Mark read</button>`;
+      const sections = (edition.layout && edition.layout.sections) || null;
+      if (sections && sections.length) {
+        for (const section of sections) {
+          if (section.kind === "plain") {
+            const wrap = document.createElement("div");
+            wrap.className = section.uncategorized ? "plain-slate uncategorized" : "plain-slate";
+            const hasReport = Array.isArray(section.report) && section.report.length > 0;
+            if (hasReport) {
+              wrap.appendChild(reportBlock(section));
+            } else if (section.uncategorized && section.editor_note) {
+              const note = document.createElement("p");
+              note.className = "muted editor-note";
+              note.textContent = section.editor_note;
+              wrap.appendChild(note);
+              const cited = new Set(section.cited_ids || []);
+              const links = (section.items || []).filter((item) => cited.has(item.id)).map((item) =>
+                `<a href="${escapeHtml(item.url || "")}" title="${escapeHtml(item.title || "")}" target="_blank" rel="noopener">${escapeHtml(item.source_title || item.source || item.title || "")}</a>`
+              );
+              if (links.length) {
+                const cites = document.createElement("p");
+                cites.className = "muted note-cites";
+                cites.innerHTML = "Sources: " + links.join(" · ");
+                wrap.appendChild(cites);
+              }
+            }
+            for (const item of section.items || []) {
+              wrap.appendChild(itemCard(item, itemActions(item)));
+            }
+            box.appendChild(wrap);
+          } else if (section.kind === "group") {
+            const wrap = document.createElement("div");
+            wrap.className = "story-group";
+            const hasReport = Array.isArray(section.report) && section.report.length > 0;
+            const groupNote = section.editor_note && !hasReport
+              ? `<p class="muted editor-note">${escapeHtml(section.editor_note)}</p>`
+              : "";
+            wrap.innerHTML = `<h3>${escapeHtml(section.label || "")}</h3>${groupNote}`;
+            if (hasReport) wrap.appendChild(reportBlock(section));
+            for (const item of section.items || []) {
+              wrap.appendChild(itemCard(item, itemActions(item)));
+            }
+            box.appendChild(wrap);
+          }
         }
-        box.appendChild(wrap);
+      } else {
+        for (const group of edition.groups || []) {
+          const wrap = document.createElement("div");
+          wrap.className = "story-group";
+          const cited = group.cited_line
+            ? `<p class="muted cited-line">${escapeHtml(group.cited_line)}</p>`
+            : "";
+          wrap.innerHTML = `<h3>${escapeHtml(group.label || "")}</h3>${cited}`;
+          for (const item of group.items || []) {
+            wrap.appendChild(itemCard(item, itemActions(item)));
+          }
+          box.appendChild(wrap);
+        }
       }
       if (edition.citations && edition.citations.length) {
         const cites = document.createElement("div");

@@ -3,13 +3,14 @@ from __future__ import annotations
 from pathlib import Path
 
 from briefing.edition import build_edition, group_items, pick_reader_slate
+from briefing.edition_editor_notes import validate_editor_note
 from briefing.edition_groups import (
     naming_payload,
     same_story,
     validate_named_groups,
 )
+from briefing.edition_layout import build_edition_layout, layout_slate_item_ids
 from briefing.edition_topic_groups import (
-    OTHER_LABEL,
     collect_topic_stats,
     group_slate_by_topic_volume,
     is_topic_heading,
@@ -128,12 +129,43 @@ HISTORY_PACK = [
 ]
 
 
-def test_repeated_recent_topic_on_slate_becomes_group():
+def test_repeated_topic_without_shared_story_becomes_topic_group():
+    harbor_a = _item(
+        "h1",
+        title="Harbor wall inspection scheduled",
+        source="articles",
+        source_title="Demo Articles",
+        excerpt="Crews scheduled a harbor wall inspection.",
+    )
+    harbor_b = _item(
+        "h2",
+        title="Ferry timetable posted for harbor dock",
+        source="news",
+        source_title="Demo Newsletter",
+        excerpt="The harbor ferry timetable is posted for winter.",
+        kind="newsletter",
+    )
+    assert same_story(harbor_a, harbor_b) is False
+    history = [harbor_a, harbor_b, harbor_a, harbor_b]
+    layout = group_items([harbor_a, harbor_b], recent_items=history, namer=False)
+    topic_group = next(
+        section
+        for section in layout["sections"]
+        if section.get("kind") == "group" and section.get("grouping") == "topic"
+    )
+    assert set(topic_group["item_ids"]) == {"h1", "h2"}
+
+
+def test_shared_story_pair_becomes_one_group():
     slate = [CUBA_GUARDIAN, CUBA_BLOOMBERG, SINGLETON]
-    groups = group_items(slate, recent_items=HISTORY_PACK, namer=False)
-    shared = next(g for g in groups if set(g["item_ids"]) >= {"cuba-g", "cuba-b"})
+    layout = group_items(slate, recent_items=HISTORY_PACK, namer=False)
+    shared = next(
+        section
+        for section in layout["sections"]
+        if section.get("kind") == "group" and set(section["item_ids"]) >= {"cuba-g", "cuba-b"}
+    )
     assert len(shared["items"]) >= 2
-    assert shared["naming"] == "topic"
+    assert shared["grouping"] == "story"
 
 
 def test_generic_leftover_word_does_not_become_heading():
@@ -171,18 +203,24 @@ def test_source_name_does_not_become_heading(tmp_path: Path):
     assert "bloomberg" not in stats
 
 
-def test_unmatched_slate_item_stays_visible_in_other():
+def test_leftover_items_stay_visible_without_other_heading():
     slate = [SINGLETON, PAYWALLED, YOUTUBE]
-    groups = group_items(slate, recent_items=[SINGLETON], namer=False)
-    other = next(g for g in groups if g["label"] == OTHER_LABEL)
-    ids = {item_id for item_id in other["item_ids"]}
-    assert ids >= {"paywall", "yt-studio"}
+    layout = group_items(slate, recent_items=[SINGLETON], namer=False)
+    labels = [section.get("label") for section in layout["sections"] if section.get("kind") == "group"]
+    assert "Other" not in labels
+    plain_ids = {
+        item["id"]
+        for section in layout["sections"]
+        if section.get("kind") == "plain"
+        for item in section.get("items") or []
+    }
+    assert plain_ids >= {"paywall", "yt-studio", "harbor"}
 
 
-def test_every_slate_item_appears_in_exactly_one_group():
+def test_every_slate_item_appears_exactly_once_in_layout():
     items = [CUBA_GUARDIAN, LIBRARY_HOURS, CUBA_BLOOMBERG, WEEKLY_NOTE, SINGLETON, PAYWALLED, YOUTUBE]
-    groups = group_items(items, recent_items=HISTORY_PACK, namer=False)
-    seen = [item_id for group in groups for item_id in group["item_ids"]]
+    layout = group_items(items, recent_items=HISTORY_PACK, namer=False)
+    seen = layout_slate_item_ids(layout)
     assert sorted(seen) == sorted(item["id"] for item in items)
     assert len(seen) == len(set(seen))
 
@@ -197,9 +235,9 @@ def test_paywalled_and_youtube_visible_without_fetch(monkeypatch):
 
     monkeypatch.setattr("urllib.request.urlopen", boom)
     slate = [PAYWALLED, YOUTUBE]
-    groups = group_items(slate, recent_items=[], namer=False)
-    assert len(groups) == 1 and groups[0]["label"] == OTHER_LABEL
-    assert {item["id"] for group in groups for item in group["items"]} == {"paywall", "yt-studio"}
+    layout = group_items(slate, recent_items=[], namer=False)
+    assert len(layout["sections"]) == 1 and layout["sections"][0]["kind"] == "plain"
+    assert {item["id"] for item in layout["sections"][0]["items"]} == {"paywall", "yt-studio"}
 
 
 def _seed_grouping_store(store: StateStore) -> None:
@@ -214,32 +252,33 @@ def _seed_grouping_store(store: StateStore) -> None:
     store.save()
 
 
-def test_edition_persists_topic_groups_and_reload_keeps_labels(tmp_path: Path):
+def test_edition_persists_layout_and_reload_keeps_sections(tmp_path: Path):
     store = _store(tmp_path)
     _seed_grouping_store(store)
     edition = build_edition(store, edition_date="2026-12-29", namer=False)
-    labels = [group["label"] for group in edition["groups"]]
-    ids = [[item["id"] for item in group["items"]] for group in edition["groups"]]
-    shared = next(group for group in edition["groups"] if set(group["item_ids"]) >= {"cuba-g", "cuba-b"})
+    layout = edition["layout"]
+    sections = layout["sections"]
+    shared = next(
+        section
+        for section in sections
+        if section.get("kind") == "group" and set(section["item_ids"]) >= {"cuba-g", "cuba-b"}
+    )
     assert {cite["source"] for cite in shared["citations"]} >= {"The Guardian", "Bloomberg Markets"}
     reloaded = StateStore(store.path)
     again = build_edition(reloaded, edition_date="2026-12-29", namer=False)
-    assert [group["label"] for group in again["groups"]] == labels
-    assert [[item["id"] for item in group["items"]] for group in again["groups"]] == ids
+    assert again["layout"]["sections"] == sections
+    assert again["layout"].get("editor_note") == layout.get("editor_note")
 
 
-def test_no_key_builds_grouped_edition(tmp_path: Path, monkeypatch):
+def test_no_key_builds_edition_without_notes(tmp_path: Path, monkeypatch):
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     store = _store(tmp_path)
     _seed_grouping_store(store)
     edition = build_edition(store, edition_date="2026-12-29")
-    assert edition["groups"]
-    assert all(group["label"] for group in edition["groups"])
-    assert all(group.get("naming") == "topic" for group in edition["groups"])
-    slate_ids = [item["id"] for item in edition["items"]]
-    grouped = [item_id for group in edition["groups"] for item_id in group["item_ids"]]
-    assert set(grouped) == set(slate_ids)
-    assert len(grouped) == len(set(grouped))
+    assert edition["layout"]["sections"]
+    assert not edition.get("editor_note")
+    assert all(not section.get("editor_note") for section in edition["layout"]["sections"])
+    assert set(layout_slate_item_ids(edition["layout"])) == {item["id"] for item in edition["items"]}
 
 
 def test_topic_labels_are_readable():
@@ -343,9 +382,278 @@ def test_skip_save_and_catch_up_still_work(tmp_path: Path):
     assert all(row["source_id"] for row in edition["catch_up"])
 
 
-def test_group_slate_by_topic_volume_uses_store_window(tmp_path: Path):
+def test_layout_uses_store_window_for_topics(tmp_path: Path):
     store = _store(tmp_path)
     _seed_grouping_store(store)
+    slate = [CUBA_GUARDIAN, CUBA_BLOOMBERG]
+    layout = build_edition_layout(slate, store=store, edition_date="2026-12-29", note_writer=False)
+    merged = next(
+        section
+        for section in layout["sections"]
+        if section.get("kind") == "group" and set(section["item_ids"]) >= {"cuba-g", "cuba-b"}
+    )
+    assert set(merged["item_ids"]) == {"cuba-g", "cuba-b"}
+
+
+def test_small_pool_all_singletons_renders_plain_list():
+    slate = [SINGLETON, PAYWALLED, YOUTUBE]
+    layout = group_items(slate, recent_items=[], namer=False)
+    assert len(layout["sections"]) == 1
+    assert layout["sections"][0]["kind"] == "plain"
+    assert len(layout["sections"][0]["items"]) == len(slate)
+
+
+def test_injected_note_writer_adds_cited_edition_note():
+    slate = [SINGLETON, PAYWALLED, YOUTUBE]
+
+    def writer(_payload):
+        return {
+            "editor_note": (
+                "Harbor repairs start after the holiday while markets wait "
+                "on a closed briefing."
+            ),
+            "cited_ids": [SINGLETON["id"], PAYWALLED["id"]],
+        }
+
+    layout = group_items(slate, recent_items=[], note_writer=writer)
+    assert layout["editor_note"]
+    assert "harbor" in layout["editor_note"].lower()
+
+
+def test_bad_note_falls_back_to_empty():
+    slate = [SINGLETON]
+
+    def writer(_payload):
+        return {
+            "editor_note": "Aliens landed in the harbor overnight.",
+            "cited_ids": ["harbor"],
+        }
+
+    layout = group_items(slate, recent_items=[], note_writer=writer)
+    assert not layout["editor_note"]
+
+
+def test_readable_editor_note_without_ids_in_prose():
+    items = [CUBA_GUARDIAN, CUBA_BLOOMBERG]
+    note = (
+        "This morning officials said Cuba restored nationwide power after the blackout."
+    )
+    assert not validate_editor_note(note, ["cuba-g", "cuba-b"], items)
+
+
+def test_editor_note_rejects_invented_fact():
+    items = [CUBA_GUARDIAN, CUBA_BLOOMBERG]
+    assert validate_editor_note(
+        "Aliens landed in Havana overnight.",
+        ["cuba-g"],
+        items,
+    )
+
+
+def test_editor_note_accepts_readable_live_style_prose():
+    song_items = [
+        _item(
+            "song-a",
+            title="she says charli xcx stole her songs. it's not quite adding up.",
+            source="dangelo",
+            source_title="D'Angelo",
+            excerpt="sky ferreira, wuthering heights, chains of love, etc.",
+            kind="video",
+        ),
+        _item(
+            "song-b",
+            title="My Writers' Top Albums of 2026",
+            source="fantano",
+            source_title="fantano",
+            excerpt=(
+                "The full list: https://theneedledrop.com/the-tnd-writers-top-30-albums-of-2026/ "
+                "Their songs list: https://theneedledrop.com/the-tnd-writers-top-20-songs-of-2026 "
+                "Their honorable mentions list: https://theneedledrop.com/tnd-writers-honorable-mentions-of-2026/"
+            ),
+            kind="video",
+        ),
+    ]
+    song_note = (
+        "D\u2019Angelo asks whether Charli XCX stole songs. "
+        "Fantano shares his writers\u2019 top albums of 2026, plus their top songs "
+        "and honorable mentions."
+    )
+    assert not validate_editor_note(song_note, ["song-a", "song-b"], song_items)
+    assert not validate_editor_note(
+        "D\u2019Angelo looks at why Charli XCX stole songs; it isn't quite adding up.",
+        ["song-a"],
+        song_items,
+    )
+
+    cuba_items = [
+        _item(
+            "cuba-live-b",
+            title="China\u2019s Economic Support to Cuba Faces Test After US Strikes",
+            source="bloomberg",
+            source_title="Bloomberg Markets",
+            excerpt=(
+                "Cuba\u2019s economy has been crippled by decades of US sanctions and a "
+                "recent oil embargo, but one country has helped cushion the blow: China."
+            ),
+        ),
+        _item(
+            "cuba-live-g",
+            title="UK \u2018can\u2019t support\u2019 US strikes against Cuba, Ed Miliband says",
+            source="guardian",
+            source_title="The Guardian",
+            excerpt=(
+                "Foreign secretary says he has not seen evidence to \u2018justify this "
+                "military action in international law\u2019"
+            ),
+        ),
+    ]
+    cuba_note = (
+        "US strikes put China\u2019s economic support to Cuba to the test. "
+        "The UK says it can\u2019t support the strikes and has seen no evidence "
+        "to justify them under international law."
+    )
+    assert not validate_editor_note(
+        cuba_note, ["cuba-live-b", "cuba-live-g"], cuba_items
+    )
+    assert validate_editor_note(
+        "Aliens landed on the island overnight.",
+        ["cuba-live-g"],
+        cuba_items,
+    )
+
+
+def test_stored_edition_keeps_slate_and_gains_layout_once(tmp_path: Path):
+    store = _store(tmp_path)
+    _seed_grouping_store(store)
+    first = build_edition(store, edition_date="2026-12-29", namer=False, note_writer=False)
+    slate_ids = [item["id"] for item in first["items"]]
+    assert not first["layout"].get("editor_note")
+
+    def writer(payload):
+        if payload.get("scope") != "group":
+            return {"editor_note": "", "cited_ids": []}
+        return {
+            "editor_note": (
+                "Officials said Cuba restored nationwide power after the blackout."
+            ),
+            "cited_ids": [item["id"] for item in payload.get("items") or []],
+        }
+
+    again = build_edition(
+        store,
+        edition_date="2026-12-29",
+        note_writer=writer,
+    )
+    assert [item["id"] for item in again["items"]] == slate_ids
+    assert again["layout"].get("sections")
+    cuba_group = next(
+        section
+        for section in again["layout"]["sections"]
+        if section.get("kind") == "group" and set(section["item_ids"]) >= {"cuba-g", "cuba-b"}
+    )
+    assert cuba_group.get("editor_note")
+
+    third = build_edition(
+        store,
+        edition_date="2026-12-29",
+        note_writer=lambda _p: {"editor_note": "Different note.", "cited_ids": ["cuba-g"]},
+    )
+    third_cuba = next(
+        section
+        for section in third["layout"]["sections"]
+        if section.get("kind") == "group" and set(section["item_ids"]) >= {"cuba-g", "cuba-b"}
+    )
+    assert third_cuba.get("editor_note") == cuba_group.get("editor_note")
+    assert [item["id"] for item in third["items"]] == slate_ids
+
+
+def test_stored_edition_fills_missing_group_notes(tmp_path: Path):
+    store = _store(tmp_path)
+    _seed_grouping_store(store)
+    first = build_edition(store, edition_date="2026-12-29", namer=False, note_writer=False)
+    layout = dict(first["layout"])
+    sections = []
+    kept = ""
+    for section in layout.get("sections") or []:
+        row = dict(section)
+        if row.get("kind") == "group" and not kept:
+            kept = "Officials said Cuba restored nationwide power after the blackout."
+            row["editor_note"] = kept
+        elif row.get("kind") == "group":
+            row["editor_note"] = ""
+        sections.append(row)
+    layout["sections"] = sections
+    first = dict(first)
+    first["layout"] = layout
+    store.data["editions"]["2026-12-29"] = first
+    store.save()
+
+    def writer(payload):
+        ids = [item["id"] for item in payload.get("items") or []]
+        if "cuba-g" in ids or "cuba-b" in ids:
+            return {
+                "editor_note": "Different Cuba note about harbor repairs.",
+                "cited_ids": ids,
+            }
+        return {
+            "editor_note": "Harbor repairs start after the holiday.",
+            "cited_ids": ids,
+        }
+
+    again = build_edition(store, edition_date="2026-12-29", note_writer=writer)
+    groups = [
+        section
+        for section in again["layout"]["sections"]
+        if section.get("kind") == "group"
+    ]
+    notes = [section.get("editor_note") for section in groups]
+    assert kept in notes
+    assert all(notes)
+    assert "Different Cuba note" not in " ".join(notes)
+
+
+def test_stored_edition_without_layout_keeps_items(tmp_path: Path):
+    store = _store(tmp_path)
+    _seed_grouping_store(store)
+    edition = build_edition(store, edition_date="2026-12-29", namer=False, note_writer=False)
+    slate_ids = [item["id"] for item in edition["items"]]
+    bare = {key: edition[key] for key in ("edition_date", "status", "theme", "gist", "items", "citations", "catch_up", "gaps", "coming_up", "opened")}
+    store.data["editions"]["2026-12-29"] = bare
+    store.save()
+
+    reloaded = StateStore(store.path)
+
+    def writer(payload):
+        items = payload.get("items") or []
+        if len(items) == 1 and items[0]["id"] == "harbor":
+            return {
+                "editor_note": (
+                    "Harbor repairs start after the holiday while crews inspect the wall."
+                ),
+                "cited_ids": ["harbor"],
+            }
+        return {"editor_note": "", "cited_ids": []}
+
+    again = build_edition(
+        reloaded,
+        edition_date="2026-12-29",
+        note_writer=writer,
+    )
+    assert [item["id"] for item in again["items"]] == slate_ids
+    assert again["layout"].get("sections")
+    assert sorted(layout_slate_item_ids(again["layout"])) == sorted(slate_ids)
+
+
+def test_group_note_writer_validates_citations():
+    items = [CUBA_GUARDIAN, CUBA_BLOOMBERG]
+    note = "Cuba restored power after the nationwide blackout."
+    errors = validate_editor_note(note, ["cuba-g", "cuba-b"], items)
+    assert not errors
+    assert validate_editor_note("Aliens in Havana overnight.", ["cuba-g"], items)
+
+
+def test_topic_volume_legacy_helper_still_clusters_pair():
+    store = _store(Path("/tmp/unused-topic-legacy"))
     slate = [CUBA_GUARDIAN, CUBA_BLOOMBERG]
     groups = group_slate_by_topic_volume(slate, store=store, edition_date="2026-12-29")
     merged = next(g for g in groups if set(g["item_ids"]) >= {"cuba-g", "cuba-b"})

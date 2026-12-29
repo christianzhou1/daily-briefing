@@ -36,6 +36,7 @@ GENERIC_HEADLINE_WORDS = frozenset(
     best worst better worse time times future futures like likes it's its thing things way
     ways people year years month months day days today tonight week weeks read reads watch
     watching video videos show shows episode episodes new news part parts full live
+    attack along don due storie stories
     """.split()
 )
 
