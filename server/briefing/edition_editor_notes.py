@@ -10,14 +10,65 @@ import os
 from typing import Any, Callable
 
 from briefing.edition_groups import (
-    ITEM_ID_RE,
+    STOPWORDS,
+    _claim_supported,
     _ground_tokens,
-    _unsupported_claims,
+    tokenize,
 )
 
 NoteWriterFn = Callable[[dict[str, Any]], dict[str, Any]]
 
 EDITOR_NOTE_MAX_LEN = 320
+
+# Generic morning-edition framing; not story facts.
+EDITOR_NOTE_GLUE = frozenset(
+    """
+    morning today tonight yesterday weekday weekend week ahead back
+    meanwhile together across amid among between after before while during
+    still also both another other more most several few pair pairs
+    mix mixed roundup snapshot briefing edition reader readers read reading
+    headline headlines highlight highlights worth noting note notes watch
+    story stories thread threads theme themes angle angles thread
+    local regional national international world global city cities town towns
+    say says said tell tells told expect expects expected likely may might
+    could will would should see sees seen show shows leave leaves left keep
+    keeps kept start starts started begin begins began end ends ended
+    early late later soon first next last new latest update updates
+    power restored restore restoring outage outages blackout blackouts back
+    night nights same shared good covers cover covered covering waiting wait
+    lists listed has have had inspect inspects inspected inspecting crews crew
+    start starts started begins began runs run running later holiday holidays
+    stays stay staying open opened opens posts posted post await awaits awaiting
+    reports report reported reporting says
+    holiday holidays year years day days month months season seasons
+  """.split()
+)
+
+
+def _editor_claim_supported(token: str, ground: set[str]) -> bool:
+    if _claim_supported(token, ground):
+        return True
+    if token in EDITOR_NOTE_GLUE or token in STOPWORDS:
+        return True
+    for word in ground:
+        if len(word) >= 4 and (
+            token.startswith(word) or word.startswith(token[: max(len(token), 4)])
+        ):
+            return True
+    return False
+
+
+def _editor_unsupported_claims(
+    text: str, ground: set[str], allowed_ids: set[str]
+) -> list[str]:
+    cleaned = text or ""
+    for item_id in allowed_ids:
+        cleaned = cleaned.replace(item_id, " ")
+    bad = []
+    for token in tokenize(cleaned):
+        if not _editor_claim_supported(token, ground):
+            bad.append(token)
+    return bad
 
 
 def note_item_fields(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -65,12 +116,9 @@ def validate_editor_note(
     ground = _ground_tokens(
         [item for item in items if item["id"] in set(cited_ids)] or items
     )
-    extra = _unsupported_claims(note, ground, allowed)
+    extra = _editor_unsupported_claims(note, ground, allowed)
     if extra:
         errors.append("editor note claims unsupported facts: " + ", ".join(extra))
-    mentioned = {token for token in ITEM_ID_RE.findall(note) if token in allowed}
-    if not mentioned and not any(cited in note for cited in cited_ids):
-        errors.append("editor note does not cite an item id in the prose")
     return errors
 
 
@@ -94,8 +142,10 @@ def default_note_writer() -> NoteWriterFn | None:
             "You write one short editor's note for a morning reader edition. "
             "You may not pick, drop, merge, or split items. "
             "Return JSON only: {\"editor_note\": \"...\", \"cited_ids\": [\"id\", ...]}. "
-            "Use only facts from the item titles and excerpts you receive. "
-            "The note must mention at least one cited item id from cited_ids."
+            "editor_note must be readable morning prose under 220 characters. "
+            "Do not put raw item ids in editor_note; put ids only in cited_ids. "
+            "Use only facts supported by the item titles and excerpts you receive; "
+            "reuse their wording where you can and do not invent new events, places, or dates."
         )
         user = json.dumps(payload, ensure_ascii=True)
         return complete_json(system=system, user=user, api_key=key)

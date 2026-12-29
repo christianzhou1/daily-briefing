@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 
 from briefing.coming_up import coming_up_from_items, parse_today
 from briefing.config import CuratorConfig
-from briefing.edition_layout import build_edition_layout
+from briefing.edition_layout import apply_layout_notes, build_edition_layout, layout_slate_item_ids
 from briefing.repo.state import StateStore
 from briefing.skip_memory import candidate_items
 
@@ -112,6 +112,76 @@ def cite_items(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     ]
 
 
+def _edition_has_editor_notes(edition: dict[str, Any]) -> bool:
+    layout = edition.get("layout") or {}
+    if str(layout.get("editor_note") or "").strip():
+        return True
+    for section in layout.get("sections") or []:
+        if str(section.get("editor_note") or "").strip():
+            return True
+    return False
+
+
+def _edition_has_layout_sections(edition: dict[str, Any]) -> bool:
+    layout = edition.get("layout") or {}
+    return bool(layout.get("sections"))
+
+
+def enrich_stored_edition(
+    edition: dict[str, Any],
+    *,
+    store: StateStore | None = None,
+    edition_date: str | None = None,
+    note_writer: Any = None,
+) -> tuple[dict[str, Any], bool]:
+    """Attach layout and/or notes to a stored edition without changing its slate."""
+    slate = list(edition.get("items") or [])
+    if not slate:
+        return edition, False
+
+    has_layout = _edition_has_layout_sections(edition)
+    has_notes = _edition_has_editor_notes(edition)
+    if has_layout and has_notes:
+        return edition, False
+
+    writer = _note_writer_arg(note_writer=note_writer)
+    updated = dict(edition)
+    if not has_layout:
+        layout = build_edition_layout(
+            slate,
+            store=store,
+            edition_date=edition_date,
+            note_writer=False if has_notes else writer,
+        )
+        if has_notes:
+            layout = dict(layout)
+            preserved = str(
+                (edition.get("layout") or {}).get("editor_note")
+                or edition.get("editor_note")
+                or ""
+            ).strip()
+            layout["editor_note"] = preserved
+        updated["layout"] = layout
+        updated["groups"] = layout.get("groups") or []
+        updated["editor_note"] = layout.get("editor_note") or ""
+    elif not has_notes:
+        layout = dict(edition.get("layout") or {})
+        sections, edition_note = apply_layout_notes(
+            list(layout.get("sections") or []), note_writer=writer
+        )
+        layout["sections"] = sections
+        layout["editor_note"] = edition_note
+        updated["layout"] = layout
+        updated["editor_note"] = edition_note
+
+    expected_ids = [item["id"] for item in slate]
+    found_ids = layout_slate_item_ids(updated.get("layout") or {})
+    if sorted(found_ids) != sorted(expected_ids):
+        return edition, False
+
+    return updated, True
+
+
 def pick_reader_slate(items: list[dict[str, Any]], config: CuratorConfig) -> list[dict[str, Any]]:
     """Newest unseen items, with the same source cap for RSS and YouTube.
 
@@ -170,8 +240,16 @@ def build_edition(
     edition_date = edition_date or edition_date_now()
     existing = store.data["editions"].get(edition_date)
     if existing:
-        # Reload keeps the stored layout and notes. Layout runs once per date.
-        return existing
+        enriched, changed = enrich_stored_edition(
+            existing,
+            store=store,
+            edition_date=edition_date,
+            note_writer=_note_writer_arg(namer=namer, note_writer=note_writer),
+        )
+        if changed:
+            store.data["editions"][edition_date] = enriched
+            store.save()
+        return enriched
 
     candidates = candidate_items(store)
     pool_size = len(candidates)

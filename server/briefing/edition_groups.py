@@ -261,12 +261,23 @@ def _ground_tokens(items: list[dict[str, Any]]) -> set[str]:
     return tokens
 
 
-def _unsupported_claims(text: str, ground: set[str], allowed_ids: set[str]) -> list[str]:
+def _unsupported_claims(
+    text: str,
+    ground: set[str],
+    allowed_ids: set[str],
+    *,
+    extra_glue: frozenset[str] | None = None,
+) -> list[str]:
     cleaned = text or ""
     for item_id in allowed_ids:
         cleaned = cleaned.replace(item_id, " ")
+    glue = CLAIM_GLUE
+    if extra_glue:
+        glue = glue | extra_glue
     bad = []
     for token in tokenize(cleaned):
+        if token in glue or token in STOPWORDS:
+            continue
         if not _claim_supported(token, ground):
             bad.append(token)
     return bad

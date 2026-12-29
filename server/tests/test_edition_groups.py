@@ -409,15 +409,15 @@ def test_injected_note_writer_adds_cited_edition_note():
     def writer(_payload):
         return {
             "editor_note": (
-                f"Harbor repairs start after the holiday ({SINGLETON['id']}); "
-                f"markets wait on a closed briefing ({PAYWALLED['id']})."
+                "Harbor repairs start after the holiday while markets wait "
+                "on a closed briefing."
             ),
             "cited_ids": [SINGLETON["id"], PAYWALLED["id"]],
         }
 
     layout = group_items(slate, recent_items=[], note_writer=writer)
     assert layout["editor_note"]
-    assert "harbor" in layout["editor_note"]
+    assert "harbor" in layout["editor_note"].lower()
 
 
 def test_bad_note_falls_back_to_empty():
@@ -433,12 +433,106 @@ def test_bad_note_falls_back_to_empty():
     assert not layout["editor_note"]
 
 
+def test_readable_editor_note_without_ids_in_prose():
+    items = [CUBA_GUARDIAN, CUBA_BLOOMBERG]
+    note = (
+        "This morning officials said Cuba restored nationwide power after the blackout."
+    )
+    assert not validate_editor_note(note, ["cuba-g", "cuba-b"], items)
+
+
+def test_editor_note_rejects_invented_fact():
+    items = [CUBA_GUARDIAN, CUBA_BLOOMBERG]
+    assert validate_editor_note(
+        "Aliens landed in Havana overnight.",
+        ["cuba-g"],
+        items,
+    )
+
+
+def test_stored_edition_keeps_slate_and_gains_layout_once(tmp_path: Path):
+    store = _store(tmp_path)
+    _seed_grouping_store(store)
+    first = build_edition(store, edition_date="2026-12-29", namer=False, note_writer=False)
+    slate_ids = [item["id"] for item in first["items"]]
+    assert not first["layout"].get("editor_note")
+
+    def writer(payload):
+        if payload.get("scope") != "group":
+            return {"editor_note": "", "cited_ids": []}
+        return {
+            "editor_note": (
+                "Officials said Cuba restored nationwide power after the blackout."
+            ),
+            "cited_ids": [item["id"] for item in payload.get("items") or []],
+        }
+
+    again = build_edition(
+        store,
+        edition_date="2026-12-29",
+        note_writer=writer,
+    )
+    assert [item["id"] for item in again["items"]] == slate_ids
+    assert again["layout"].get("sections")
+    cuba_group = next(
+        section
+        for section in again["layout"]["sections"]
+        if section.get("kind") == "group" and set(section["item_ids"]) >= {"cuba-g", "cuba-b"}
+    )
+    assert cuba_group.get("editor_note")
+
+    third = build_edition(
+        store,
+        edition_date="2026-12-29",
+        note_writer=lambda _p: {"editor_note": "Different note.", "cited_ids": ["cuba-g"]},
+    )
+    third_cuba = next(
+        section
+        for section in third["layout"]["sections"]
+        if section.get("kind") == "group" and set(section["item_ids"]) >= {"cuba-g", "cuba-b"}
+    )
+    assert third_cuba.get("editor_note") == cuba_group.get("editor_note")
+    assert [item["id"] for item in third["items"]] == slate_ids
+
+
+def test_stored_edition_without_layout_keeps_items(tmp_path: Path):
+    store = _store(tmp_path)
+    _seed_grouping_store(store)
+    edition = build_edition(store, edition_date="2026-12-29", namer=False, note_writer=False)
+    slate_ids = [item["id"] for item in edition["items"]]
+    bare = {key: edition[key] for key in ("edition_date", "status", "theme", "gist", "items", "citations", "catch_up", "gaps", "coming_up", "opened")}
+    store.data["editions"]["2026-12-29"] = bare
+    store.save()
+
+    reloaded = StateStore(store.path)
+
+    def writer(payload):
+        items = payload.get("items") or []
+        if len(items) == 1 and items[0]["id"] == "harbor":
+            return {
+                "editor_note": (
+                    "Harbor repairs start after the holiday while crews inspect the wall."
+                ),
+                "cited_ids": ["harbor"],
+            }
+        return {"editor_note": "", "cited_ids": []}
+
+    again = build_edition(
+        reloaded,
+        edition_date="2026-12-29",
+        note_writer=writer,
+    )
+    assert [item["id"] for item in again["items"]] == slate_ids
+    assert again["layout"].get("sections")
+    assert sorted(layout_slate_item_ids(again["layout"])) == sorted(slate_ids)
+
+
 def test_group_note_writer_validates_citations():
     items = [CUBA_GUARDIAN, CUBA_BLOOMBERG]
-    note = "Cuba restored power (cuba-g, cuba-b)."
+    note = "Cuba restored power after the nationwide blackout."
     errors = validate_editor_note(note, ["cuba-g", "cuba-b"], items)
     assert not errors
-    assert validate_editor_note("Aliens in Havana (cuba-g)", ["cuba-g"], items)
+    assert validate_editor_note("Aliens in Havana overnight.", ["cuba-g"], items)
 
 
 def test_topic_volume_legacy_helper_still_clusters_pair():
