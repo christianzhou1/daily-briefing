@@ -43,10 +43,14 @@ STOPWORDS = frozenset(
     monday tuesday wednesday thursday friday saturday sunday
     january february march april june july august september october november december
     jan feb mar apr jun jul aug sep sept oct nov dec
+    ago year years first one day days good comments people
+    week weeks hour hours minute minutes month months
     """.split()
 )
 
-TOKEN_RE = re.compile(r"[A-Za-z][A-Za-z0-9'-]{1,}")
+TOKEN_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9'-]{1,}")
+# YouTube channel pages label uploads as "1d ago", "2w ago", "1mo ago".
+AGE_FRAGMENT_RE = re.compile(r"^\d+(s|m|h|d|w|mo|y)$")
 
 
 def toronto_now(now: datetime | None = None) -> datetime:
@@ -97,7 +101,7 @@ def tokenize(text: str) -> list[str]:
         word = match.group(0).lower().strip("'-")
         if len(word) < 3 or word in STOPWORDS:
             continue
-        if word.isdigit():
+        if word.isdigit() or AGE_FRAGMENT_RE.match(word):
             continue
         tokens.append(word)
     return tokens

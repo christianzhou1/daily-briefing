@@ -285,3 +285,34 @@ def test_topics_ignore_stopwords_and_use_excerpt():
     assert "vote" in topics
     assert "harbor" in topics
     assert "repairs" in topics
+
+
+def test_youtube_relative_age_is_not_a_topic():
+    topics = item_topics(
+        {
+            "title": "Studio session writing a winter arrangement",
+            "excerpt": "Studio session writing a winter arrangement. 1d ago",
+            "source_title": "fantano",
+        }
+    )
+    assert "ago" not in topics
+    assert "1d" not in topics
+    assert "studio" in topics
+    assert "winter" in topics
+    weeks = item_topics(
+        {
+            "title": "Album notes from the week",
+            "excerpt": "Album notes from the week. 2w ago",
+        }
+    )
+    assert "ago" not in weeks
+    assert "2w" not in weeks
+    months = item_topics(
+        {
+            "title": "The Lost Nintendo Sex Ed Tape That Didn't Exist",
+            "excerpt": "The Lost Nintendo Sex Ed Tape That Didn't Exist. 1mo ago",
+        }
+    )
+    assert "ago" not in months
+    assert "1mo" not in months
+    assert "nintendo" in months
