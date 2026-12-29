@@ -24,6 +24,18 @@
     a { color: var(--accent); }
     .error { color: #9f1239; }
     nav a { margin-right: 12px; }
+    .history-block { margin: 18px 0 8px; }
+    .history-block h3 { font-size: 1.05rem; margin: 0 0 8px; }
+    .topic-picks { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 12px; }
+    .topic-picks button { background: #fff; color: var(--ink); }
+    .topic-picks button.selected { background: var(--ink); color: #fff; }
+    .bars { display: flex; align-items: flex-end; gap: 6px; min-height: 96px; padding: 8px 0 0; }
+    .bar-col { display: flex; flex-direction: column; align-items: center; width: 36px; }
+    .bar { width: 22px; background: var(--accent); min-height: 2px; }
+    .bar-label { font-size: 0.7rem; color: var(--muted); margin-top: 4px; writing-mode: vertical-rl; transform: rotate(180deg); height: 64px; }
+    table.history-table { width: 100%; border-collapse: collapse; font-size: 0.95rem; }
+    table.history-table th, table.history-table td { text-align: left; border-bottom: 1px solid var(--line); padding: 6px 8px 6px 0; vertical-align: top; }
+    .story-cites { margin: 6px 0 0; padding-left: 18px; }
   </style>
 </head>
 <body>
@@ -104,13 +116,16 @@
 
     <section id="history">
       <h2>History</h2>
-      <p class="muted">Shown, unread, skipped, and saved items stay here. Nothing ingested is deleted.</p>
+      <p class="muted">Shown, unread, skipped, saved, and unseen items stay here. Nothing ingested is deleted. Skip only removes an item from later slates.</p>
+      <div id="history-views"></div>
+      <h3>Items</h3>
       <div id="history-body"></div>
     </section>
   </main>
   <script>
     const $ = (id) => document.getElementById(id);
     const errorEl = $("error");
+    let selectedTopic = null;
 
     async function api(path, body) {
       const opts = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
@@ -162,10 +177,191 @@
       $("saved-body").innerHTML = "";
       if (!state.saved.length) $("saved-body").innerHTML = "<p class='muted'>Saved items stay here as the only backlog.</p>";
       for (const item of state.saved) $("saved-body").appendChild(itemCard(item));
+      renderHistoryViews(state.history_views || {});
       $("history-body").innerHTML = "";
-      for (const item of state.history) $("history-body").appendChild(itemCard(item));
+      if (!(state.history || []).length) $("history-body").innerHTML = "<p class='muted'>No items in history yet.</p>";
+      for (const item of state.history || []) $("history-body").appendChild(itemCard(item));
       $("cal-list").innerHTML = (state.calendar_events || []).map((ev) => `<li>${escapeHtml(ev.date)} · ${escapeHtml(ev.title)}</li>`).join("") || "<li class='muted'>No calendar events loaded.</li>";
       await showNotices(state.notifications || []);
+    }
+
+    function renderHistoryViews(views) {
+      const box = $("history-views");
+      box.innerHTML = "";
+      if (views.empty_reason) {
+        const note = document.createElement("p");
+        note.className = "muted";
+        note.textContent = views.empty_reason;
+        box.appendChild(note);
+      }
+      box.appendChild(renderTopicVolume(views.topic_volume || {}));
+      box.appendChild(renderSourceHistory(views.sources || {}));
+      box.appendChild(renderShared(views.shared || {}));
+      box.appendChild(renderExclusive(views.exclusive || {}));
+    }
+
+    function renderTopicVolume(volume) {
+      const wrap = document.createElement("div");
+      wrap.className = "history-block";
+      wrap.innerHTML = "<h3>Topic volume</h3>";
+      if (volume.empty_reason) {
+        const note = document.createElement("p");
+        note.className = "muted";
+        note.textContent = volume.empty_reason;
+        wrap.appendChild(note);
+      }
+      const topics = volume.topics || [];
+      if (!topics.length) {
+        if (!volume.empty_reason) wrap.innerHTML += "<p class='muted'>No repeated topics yet.</p>";
+        return wrap;
+      }
+      if (!selectedTopic || !topics.some((row) => row.topic === selectedTopic)) {
+        selectedTopic = volume.default_topic || topics[0].topic;
+      }
+      const picks = document.createElement("div");
+      picks.className = "topic-picks";
+      for (const row of topics) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.dataset.topic = row.topic;
+        btn.className = row.topic === selectedTopic ? "selected" : "";
+        btn.textContent = `${row.topic} · ${row.item_count}`;
+        picks.appendChild(btn);
+      }
+      wrap.appendChild(picks);
+      const chosen = topics.find((row) => row.topic === selectedTopic) || topics[0];
+      const caption = document.createElement("p");
+      caption.className = "muted";
+      caption.textContent = `Daily items for “${chosen.topic}” in America/Toronto.`;
+      wrap.appendChild(caption);
+      if (volume.enough_history) {
+        wrap.appendChild(topicBars(chosen.daily || []));
+      }
+      const table = document.createElement("table");
+      table.className = "history-table";
+      table.innerHTML = "<thead><tr><th>Day</th><th>Items</th></tr></thead>";
+      const body = document.createElement("tbody");
+      for (const row of chosen.daily || []) {
+        const tr = document.createElement("tr");
+        tr.innerHTML = `<td>${escapeHtml(row.day)}</td><td>${row.count}</td>`;
+        body.appendChild(tr);
+      }
+      table.appendChild(body);
+      wrap.appendChild(table);
+      return wrap;
+    }
+
+    function topicBars(daily) {
+      const bars = document.createElement("div");
+      bars.className = "bars";
+      const max = Math.max(1, ...daily.map((row) => row.count || 0));
+      for (const row of daily) {
+        const col = document.createElement("div");
+        col.className = "bar-col";
+        const bar = document.createElement("div");
+        bar.className = "bar";
+        bar.style.height = `${Math.round(((row.count || 0) / max) * 80)}px`;
+        bar.title = `${row.day}: ${row.count}`;
+        const label = document.createElement("div");
+        label.className = "bar-label";
+        label.textContent = (row.day || "").slice(5);
+        col.appendChild(bar);
+        col.appendChild(label);
+        bars.appendChild(col);
+      }
+      return bars;
+    }
+
+    function renderSourceHistory(block) {
+      const wrap = document.createElement("div");
+      wrap.className = "history-block";
+      wrap.innerHTML = "<h3>Sources</h3>";
+      if (block.empty_reason) {
+        const note = document.createElement("p");
+        note.className = "muted";
+        note.textContent = block.empty_reason;
+        wrap.appendChild(note);
+      }
+      const rows = block.sources || [];
+      if (!rows.length) {
+        wrap.innerHTML += "<p class='muted'>No subscribed sources yet.</p>";
+        return wrap;
+      }
+      const table = document.createElement("table");
+      table.className = "history-table";
+      table.innerHTML = "<thead><tr><th>Source</th><th>Items</th><th>Days</th><th>Consistency</th><th>Trend</th><th>Topics</th></tr></thead>";
+      const body = document.createElement("tbody");
+      for (const row of rows) {
+        const trend = row.trend ? row.trend : (row.trend_reason || "—");
+        const consistency = row.span_days ? `${Math.round((row.consistency || 0) * 100)}%` : "—";
+        const tr = document.createElement("tr");
+        tr.innerHTML = `<td>${escapeHtml(row.source_title)}</td>
+          <td>${row.item_count}</td>
+          <td>${row.days_with_items}${row.span_days ? " / " + row.span_days : ""}</td>
+          <td>${consistency}</td>
+          <td>${escapeHtml(trend)}</td>
+          <td>${escapeHtml((row.top_topics || []).join(", ") || "—")}</td>`;
+        body.appendChild(tr);
+      }
+      table.appendChild(body);
+      wrap.appendChild(table);
+      return wrap;
+    }
+
+    function renderShared(block) {
+      const wrap = document.createElement("div");
+      wrap.className = "history-block";
+      wrap.innerHTML = "<h3>Shared coverage</h3><p class='muted'>Stories two or more of your sources covered in the same week.</p>";
+      if (block.empty_reason) {
+        const note = document.createElement("p");
+        note.className = "muted";
+        note.textContent = block.empty_reason;
+        wrap.appendChild(note);
+      }
+      for (const week of block.weeks || []) {
+        const heading = document.createElement("p");
+        heading.innerHTML = `<strong>${escapeHtml(week.week)}</strong>`;
+        wrap.appendChild(heading);
+        for (const story of week.stories || []) wrap.appendChild(storyCard(story));
+      }
+      return wrap;
+    }
+
+    function renderExclusive(block) {
+      const wrap = document.createElement("div");
+      wrap.className = "history-block";
+      wrap.innerHTML = `<h3>Exclusive coverage</h3><p class='muted'>Stories only one of your sources covered, after a ${block.wait_days || 2}-day wait.</p>`;
+      if (block.empty_reason) {
+        const note = document.createElement("p");
+        note.className = "muted";
+        note.textContent = block.empty_reason;
+        wrap.appendChild(note);
+      }
+      if ((block.held || []).length) {
+        const held = document.createElement("p");
+        held.className = "muted";
+        held.textContent = `${block.held.length} recent ${block.held.length === 1 ? "story is" : "stories are"} still in the wait window.`;
+        wrap.appendChild(held);
+      }
+      for (const week of block.weeks || []) {
+        const heading = document.createElement("p");
+        heading.innerHTML = `<strong>${escapeHtml(week.week)}</strong>`;
+        wrap.appendChild(heading);
+        for (const story of week.stories || []) wrap.appendChild(storyCard(story));
+      }
+      return wrap;
+    }
+
+    function storyCard(story) {
+      const card = document.createElement("div");
+      card.className = "card";
+      const cites = (story.items || []).map((item) =>
+        `<li>${escapeHtml(item.source_title || item.source || "")} · ${escapeHtml(item.kind || "")} · <a href="${item.url}" target="_blank" rel="noopener">${escapeHtml(item.title || "")}</a> · ${escapeHtml(item.state || "")}</li>`
+      ).join("");
+      card.innerHTML = `<strong>${escapeHtml(story.label || "")}</strong>
+        <p class="muted">${escapeHtml((story.sources || [story.source_title]).filter(Boolean).join(" · "))}</p>
+        <ul class="story-cites">${cites}</ul>`;
+      return card;
     }
 
     function renderEdition(state) {
@@ -253,6 +449,7 @@
         if (t.id === "add-opml") { await api("/api/subscriptions/opml", { xml: $("opml").value }); await refresh(); }
         if (t.id === "yt-mine") { await api("/api/subscriptions/youtube/mine", {}); await refresh(); }
         if (t.id === "cal-local") { await api("/api/calendar/local", { title: $("cal-title").value, date: $("cal-date").value }); await refresh(); }
+        if (t.dataset.topic) { selectedTopic = t.dataset.topic; await refresh(); return; }
         if (t.dataset.skip) { await api("/api/items/skip", { id: t.dataset.skip }); await refresh(); }
         if (t.dataset.save) { await api("/api/items/save", { id: t.dataset.save }); await refresh(); }
         if (t.dataset.read) { await api("/api/items/read", { id: t.dataset.read }); await refresh(); }

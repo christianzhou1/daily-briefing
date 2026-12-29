@@ -28,6 +28,7 @@ from briefing.google_oauth import (
 )
 from briefing.morning_mvp import run_morning
 from briefing.push import mark_delivered, request_reminder
+from briefing.history import history_views
 from briefing.repo.state import StateStore
 from briefing.skip_memory import history_items, mark_shown, read_item, save_item, saved_items, skip_item
 from briefing.subscriptions import add_catalog_source, add_rss_feed, add_youtube_channel, import_opml
@@ -66,6 +67,7 @@ class ReaderApp:
             events = calendar_events_for(self.store, today=today)
             edition = dict(edition)
             edition["coming_up"] = attach_calendar(edition.get("coming_up") or [], events)
+            edition = _edition_with_live_states(self.store, edition)
         return {
             "today": today,
             "google_configured": google_configured(),
@@ -74,11 +76,30 @@ class ReaderApp:
             "edition": edition,
             "saved": saved_items(self.store),
             "history": history_items(self.store),
+            "history_views": history_views(self.store),
             "coming_up": (edition or {}).get("coming_up") or [],
             "notifications": list(self.store.data.get("notifications") or []),
             "reminders": list(self.store.data.get("reminders") or []),
             "calendar_events": calendar_events_for(self.store, today=today),
         }
+
+
+def _edition_with_live_states(store: StateStore, edition: dict[str, Any]) -> dict[str, Any]:
+    """Show skip/save/read on the current slate without rebuilding the edition."""
+
+    def live(item: dict[str, Any]) -> dict[str, Any]:
+        row = dict(item)
+        item_id = row.get("id")
+        if item_id:
+            row["state"] = store.state_of(item_id)
+        return row
+
+    edition["items"] = [live(item) for item in edition.get("items") or []]
+    edition["groups"] = [
+        {**group, "items": [live(item) for item in group.get("items") or []]}
+        for group in edition.get("groups") or []
+    ]
+    return edition
 
 
 def make_handler(app: ReaderApp):
@@ -132,6 +153,16 @@ def make_handler(app: ReaderApp):
             if path == "/api/state":
                 with app.lock:
                     self._json(200, app.snapshot())
+                return
+            if path == "/api/history":
+                with app.lock:
+                    self._json(
+                        200,
+                        {
+                            "history": history_items(app.store),
+                            "history_views": history_views(app.store),
+                        },
+                    )
                 return
             if path == "/oauth/google":
                 if not google_configured():
