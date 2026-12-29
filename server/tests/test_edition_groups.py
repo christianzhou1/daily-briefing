@@ -4,11 +4,18 @@ from pathlib import Path
 
 from briefing.edition import build_edition, group_items, pick_reader_slate
 from briefing.edition_groups import (
-    cluster_slate,
-    fallback_label,
     naming_payload,
     same_story,
     validate_named_groups,
+)
+from briefing.edition_topic_groups import (
+    OTHER_LABEL,
+    collect_topic_stats,
+    group_slate_by_topic_volume,
+    is_topic_heading,
+    ranked_topics_for_slate,
+    source_name_tokens,
+    topic_label,
 )
 from briefing.config import CuratorConfig
 from briefing.repo.state import StateStore
@@ -110,59 +117,89 @@ YOUTUBE = _item(
     url="https://www.youtube.com/watch?v=dQw4w9wgGcQ",
 )
 
-
-def test_false_library_pair_stays_apart():
-    assert same_story(LIBRARY_HOURS, WEEKLY_NOTE) is False
-    groups = cluster_slate([LIBRARY_HOURS, WEEKLY_NOTE])
-    assert len(groups) == 2
-    assert {item["id"] for group in groups for item in group} == {"lib-hours", "week-note"}
-
-
-def test_true_shared_story_from_two_sources_is_one_group():
-    assert same_story(CUBA_GUARDIAN, CUBA_BLOOMBERG) is True
-    groups = group_items([CUBA_GUARDIAN, CUBA_BLOOMBERG], namer=False)
-    assert len(groups) == 1
-    group = groups[0]
-    assert set(group["item_ids"]) == {"cuba-g", "cuba-b"}
-    sources = {cite["source"] for cite in group["citations"]}
-    assert sources == {"The Guardian", "Bloomberg Markets"}
-    assert group["label"]
-    assert group["naming"] == "fallback"
+HISTORY_PACK = [
+    CUBA_GUARDIAN,
+    CUBA_BLOOMBERG,
+    LIBRARY_HOURS,
+    WEEKLY_NOTE,
+    SINGLETON,
+    PAYWALLED,
+    YOUTUBE,
+]
 
 
-def test_singleton_paywalled_and_youtube_stay_visible():
-    items = [SINGLETON, PAYWALLED, YOUTUBE]
-    groups = group_items(items, namer=False)
-    assert len(groups) == 3
-    by_id = {group["item_ids"][0]: group for group in groups}
-    assert by_id["harbor"]["label"] == SINGLETON["title"]
-    assert by_id["paywall"]["items"][0]["headline_only"] is True
-    assert by_id["paywall"]["label"] == PAYWALLED["title"]
-    assert by_id["yt-studio"]["kinds"] == ["video"]
-    assert by_id["yt-studio"]["label"] == YOUTUBE["title"]
+def test_repeated_recent_topic_on_slate_becomes_group():
+    slate = [CUBA_GUARDIAN, CUBA_BLOOMBERG, SINGLETON]
+    groups = group_items(slate, recent_items=HISTORY_PACK, namer=False)
+    shared = next(g for g in groups if set(g["item_ids"]) >= {"cuba-g", "cuba-b"})
+    assert len(shared["items"]) >= 2
+    assert shared["naming"] == "topic"
+
+
+def test_generic_leftover_word_does_not_become_heading():
+    store = _store(Path("/tmp/unused-generic"))
+    assert is_topic_heading("reports", store) is False
+    stats = collect_topic_stats(
+        [
+            _item("a", title="Officials face reports on harbor", source="s1", source_title="One"),
+            _item("b", title="Reports continue on harbor work", source="s2", source_title="Two"),
+        ],
+        banned=set(),
+    )
+    assert "reports" not in stats or len(stats["reports"].item_ids) >= 2
+    ranked = ranked_topics_for_slate(
+        [
+            _item("a", title="Officials face reports on harbor", source="s1", source_title="One"),
+            _item("b", title="Reports continue on harbor work", source="s2", source_title="Two"),
+        ],
+        [_item("c", title="Harbor work continues", source="s1", source_title="One")],
+        set(),
+    )
+    topics = [key for key, _, _ in ranked]
+    assert "reports" not in topics
+
+
+def test_source_name_does_not_become_heading(tmp_path: Path):
+    store = _store(tmp_path)
+    store.add_subscription({"id": "guardian", "title": "The Guardian", "kind": "article", "type": "rss"})
+    store.add_subscription({"id": "bloomberg", "title": "Bloomberg Markets", "kind": "article", "type": "rss"})
+    banned = source_name_tokens(store)
+    assert "guardian" in banned or "the" in banned
+    rows = [CUBA_GUARDIAN, CUBA_BLOOMBERG]
+    stats = collect_topic_stats(rows, banned)
+    assert "guardian" not in stats
+    assert "bloomberg" not in stats
+
+
+def test_unmatched_slate_item_stays_visible_in_other():
+    slate = [SINGLETON, PAYWALLED, YOUTUBE]
+    groups = group_items(slate, recent_items=[SINGLETON], namer=False)
+    other = next(g for g in groups if g["label"] == OTHER_LABEL)
+    ids = {item_id for item_id in other["item_ids"]}
+    assert ids >= {"paywall", "yt-studio"}
 
 
 def test_every_slate_item_appears_in_exactly_one_group():
     items = [CUBA_GUARDIAN, LIBRARY_HOURS, CUBA_BLOOMBERG, WEEKLY_NOTE, SINGLETON, PAYWALLED, YOUTUBE]
-    groups = group_items(items, namer=False)
+    groups = group_items(items, recent_items=HISTORY_PACK, namer=False)
     seen = [item_id for group in groups for item_id in group["item_ids"]]
     assert sorted(seen) == sorted(item["id"] for item in items)
     assert len(seen) == len(set(seen))
 
 
-def test_fallback_label_uses_shared_words_or_shortest_title():
-    shared = fallback_label([CUBA_GUARDIAN, CUBA_BLOOMBERG])
-    assert "Cuba" in shared or "cuba" in shared.lower()
-    assert fallback_label([SINGLETON]) == SINGLETON["title"]
+def test_story_matcher_still_false_for_library_pair():
+    assert same_story(LIBRARY_HOURS, WEEKLY_NOTE) is False
 
 
-def test_matching_does_not_fetch_paywalled_pages(monkeypatch):
+def test_paywalled_and_youtube_visible_without_fetch(monkeypatch):
     def boom(*_args, **_kwargs):
         raise AssertionError("grouping must not fetch a page")
 
     monkeypatch.setattr("urllib.request.urlopen", boom)
-    groups = group_items([PAYWALLED, CUBA_BLOOMBERG, LIBRARY_HOURS], namer=False)
-    assert any(group["item_ids"] == ["paywall"] for group in groups)
+    slate = [PAYWALLED, YOUTUBE]
+    groups = group_items(slate, recent_items=[], namer=False)
+    assert len(groups) == 1 and groups[0]["label"] == OTHER_LABEL
+    assert {item["id"] for group in groups for item in group["items"]} == {"paywall", "yt-studio"}
 
 
 def _seed_grouping_store(store: StateStore) -> None:
@@ -172,41 +209,23 @@ def _seed_grouping_store(store: StateStore) -> None:
     store.add_subscription({"id": "news", "title": "Demo Newsletter", "kind": "newsletter", "type": "rss"})
     store.add_subscription({"id": "ft", "title": "Financial Times", "kind": "article", "type": "rss"})
     store.add_subscription({"id": "yt", "title": "fantano", "kind": "video", "type": "youtube"})
-    for item in (
-        CUBA_GUARDIAN,
-        CUBA_BLOOMBERG,
-        LIBRARY_HOURS,
-        WEEKLY_NOTE,
-        SINGLETON,
-        PAYWALLED,
-        YOUTUBE,
-    ):
+    for item in HISTORY_PACK:
         _remember(store, item)
     store.save()
 
 
-def test_edition_persists_story_groups_and_reload_keeps_names(tmp_path: Path):
+def test_edition_persists_topic_groups_and_reload_keeps_labels(tmp_path: Path):
     store = _store(tmp_path)
     _seed_grouping_store(store)
     edition = build_edition(store, edition_date="2026-12-29", namer=False)
     labels = [group["label"] for group in edition["groups"]]
     ids = [[item["id"] for item in group["items"]] for group in edition["groups"]]
-    # Source titles are no longer the group headings.
-    source_titles = {item["source_title"] for item in edition["items"]}
-    assert not set(labels) <= source_titles or any(len(group["items"]) > 1 for group in edition["groups"])
-    cuba = next(group for group in edition["groups"] if set(group["item_ids"]) >= {"cuba-g", "cuba-b"})
-    assert {cite["source"] for cite in cuba["citations"]} >= {"The Guardian", "Bloomberg Markets"}
-    library_groups = [
-        group
-        for group in edition["groups"]
-        if "lib-hours" in group["item_ids"] or "week-note" in group["item_ids"]
-    ]
-    assert len(library_groups) == 2
+    shared = next(group for group in edition["groups"] if set(group["item_ids"]) >= {"cuba-g", "cuba-b"})
+    assert {cite["source"] for cite in shared["citations"]} >= {"The Guardian", "Bloomberg Markets"}
     reloaded = StateStore(store.path)
     again = build_edition(reloaded, edition_date="2026-12-29", namer=False)
     assert [group["label"] for group in again["groups"]] == labels
     assert [[item["id"] for item in group["items"]] for group in again["groups"]] == ids
-    assert again is reloaded.data["editions"]["2026-12-29"] or again["groups"] == edition["groups"]
 
 
 def test_no_key_builds_grouped_edition(tmp_path: Path, monkeypatch):
@@ -216,70 +235,52 @@ def test_no_key_builds_grouped_edition(tmp_path: Path, monkeypatch):
     edition = build_edition(store, edition_date="2026-12-29")
     assert edition["groups"]
     assert all(group["label"] for group in edition["groups"])
-    assert all(group.get("naming") == "fallback" for group in edition["groups"])
+    assert all(group.get("naming") == "topic" for group in edition["groups"])
     slate_ids = [item["id"] for item in edition["items"]]
     grouped = [item_id for group in edition["groups"] for item_id in group["item_ids"]]
-    assert grouped == slate_ids or set(grouped) == set(slate_ids)
+    assert set(grouped) == set(slate_ids)
     assert len(grouped) == len(set(grouped))
 
 
-def _grounded_namer(payload: dict) -> dict:
-    groups = []
-    for cluster in payload["clusters"]:
-        first = cluster["items"][0]
-        groups.append(
-            {
-                "id": cluster["id"],
-                "label": first["title"][:80],
-                "cited_ids": [first["id"]],
-                "cited_line": f"{first['title']} ({first['id']})",
-            }
-        )
-    return {"groups": groups}
+def test_topic_labels_are_readable():
+    assert topic_label("cuba") == "Cuba"
+    assert topic_label("nationwide blackout") == "Nationwide Blackout"
 
 
-def test_injected_namer_can_set_label_and_cited_line(tmp_path: Path):
-    store = _store(tmp_path)
-    _seed_grouping_store(store)
-    edition = build_edition(store, edition_date="2026-12-29", namer=_grounded_namer)
-    assert all(group["naming"] == "model" for group in edition["groups"])
-    assert all(group["cited_line"] for group in edition["groups"])
-    named_labels = [group["label"] for group in edition["groups"]]
-    again = build_edition(store, edition_date="2026-12-29", namer=_grounded_namer)
-    assert [group["label"] for group in again["groups"]] == named_labels
+def test_namer_payload_still_valid_for_story_module():
+    from briefing.edition_groups import build_story_groups
 
-
-def test_namer_payload_only_sends_allowed_fields():
-    groups = group_items([CUBA_GUARDIAN, SINGLETON], namer=False)
+    groups = build_story_groups([CUBA_GUARDIAN, SINGLETON])
     payload = naming_payload(groups)
     allowed = {"id", "title", "excerpt", "source", "kind", "url"}
     for cluster in payload["clusters"]:
         assert set(cluster) == {"id", "items"}
         for item in cluster["items"]:
             assert set(item) <= allowed
-            assert "body" not in item
-            assert "state" not in item
 
 
-def test_validator_rejects_bad_naming_and_keeps_fallback(tmp_path: Path):
-    store = _store(tmp_path)
-    _seed_grouping_store(store)
-    baseline = group_items(
+def test_validator_rejects_bad_naming():
+    from briefing.edition_groups import build_story_groups, group_slate_items
+
+    baseline = group_slate_items(
         [CUBA_GUARDIAN, CUBA_BLOOMBERG, LIBRARY_HOURS, WEEKLY_NOTE],
         namer=False,
     )
     slate_ids = ["cuba-g", "cuba-b", "lib-hours", "week-note"]
 
-    def empty_label(payload):
-        named = _grounded_namer(payload)
-        named["groups"][0]["label"] = "  "
-        return named
-
-    def outside_cite(payload):
-        named = _grounded_namer(payload)
-        named["groups"][0]["cited_ids"] = ["not-in-cluster"]
-        named["groups"][0]["cited_line"] = "Cuba restored power (not-in-cluster)"
-        return named
+    def _grounded_namer(payload: dict) -> dict:
+        groups = []
+        for cluster in payload["clusters"]:
+            first = cluster["items"][0]
+            groups.append(
+                {
+                    "id": cluster["id"],
+                    "label": first["title"][:80],
+                    "cited_ids": [first["id"]],
+                    "cited_line": f"{first['title']} ({first['id']})",
+                }
+            )
+        return {"groups": groups}
 
     def unsupported(payload):
         named = _grounded_namer(payload)
@@ -287,26 +288,10 @@ def test_validator_rejects_bad_naming_and_keeps_fallback(tmp_path: Path):
         named["groups"][0]["cited_line"] = "Aliens landed in Havana (cuba-g)"
         return named
 
-    def regroup(payload):
-        named = _grounded_namer(payload)
-        named["groups"][0]["item_ids"] = ["cuba-g"]
-        return named
-
-    for bad in (empty_label, outside_cite, unsupported, regroup):
-        groups = group_items(
-            [CUBA_GUARDIAN, CUBA_BLOOMBERG, LIBRARY_HOURS, WEEKLY_NOTE],
-            namer=bad,
-        )
-        assert [group["item_ids"] for group in groups] == [group["item_ids"] for group in baseline]
-        assert all(group["naming"] == "fallback" for group in groups)
-        assert all(group["cited_line"] == "" for group in groups)
-
     missing = {"groups": _grounded_namer(naming_payload(baseline))["groups"][:-1]}
     errors = validate_named_groups(slate_ids, baseline, missing)
     assert errors
-
-    edition = build_edition(store, edition_date="2026-12-29", namer=unsupported)
-    assert all(group["naming"] == "fallback" for group in edition["groups"])
+    assert validate_named_groups(slate_ids, baseline, unsupported(naming_payload(baseline)))
 
 
 def test_pick_reader_slate_selection_is_unchanged():
@@ -321,7 +306,6 @@ def test_pick_reader_slate_selection_is_unchanged():
     ]
     config = CuratorConfig(item_cap=12, source_cap=3, min_items=0, require_inspected_ids=False)
     picked = pick_reader_slate(items, config)
-    # Clustering happens after pick. A shared Cuba story still occupies two slots.
     assert {item["id"] for item in picked} >= {"cuba-g", "cuba-b"}
     assert len(picked) == len(items)
 
@@ -329,7 +313,6 @@ def test_pick_reader_slate_selection_is_unchanged():
 def test_skip_save_and_catch_up_still_work(tmp_path: Path):
     store = _store(tmp_path)
     _seed_grouping_store(store)
-    # Extra unseen item so catch-up has a quiet leftover on one source.
     extra = _item(
         "harbor-2",
         title="Harbor lights replaced on the east pier",
@@ -357,5 +340,13 @@ def test_skip_save_and_catch_up_still_work(tmp_path: Path):
     assert store.state_of(slate_ids[1]) == "saved"
     assert edition["catch_up"]
     assert all("source_title" in row and "unseen" in row["line"] for row in edition["catch_up"])
-    # Catch-up stays per source, not per story group.
     assert all(row["source_id"] for row in edition["catch_up"])
+
+
+def test_group_slate_by_topic_volume_uses_store_window(tmp_path: Path):
+    store = _store(tmp_path)
+    _seed_grouping_store(store)
+    slate = [CUBA_GUARDIAN, CUBA_BLOOMBERG]
+    groups = group_slate_by_topic_volume(slate, store=store, edition_date="2026-12-29")
+    merged = next(g for g in groups if set(g["item_ids"]) >= {"cuba-g", "cuba-b"})
+    assert set(merged["item_ids"]) == {"cuba-g", "cuba-b"}

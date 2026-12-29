@@ -1,7 +1,8 @@
 """Build a finite grouped morning edition from unseen items.
 
 The reader picks a finite newest-first slate, then groups those items by
-shared story, cites them, and adds a one-line catch-up for sources that
+recent topic volume from stored history, cites them, and adds a one-line
+catch-up for sources that
 still have unseen items off the slate.
 """
 
@@ -14,7 +15,7 @@ from zoneinfo import ZoneInfo
 
 from briefing.coming_up import coming_up_from_items, parse_today
 from briefing.config import CuratorConfig
-from briefing.edition_groups import group_slate_items
+from briefing.edition_topic_groups import group_slate_by_topic_volume
 from briefing.repo.state import StateStore
 from briefing.skip_memory import candidate_items
 
@@ -29,10 +30,19 @@ def edition_date_now(now: datetime | None = None) -> str:
 def group_items(
     items: list[dict[str, Any]],
     *,
+    store: StateStore | None = None,
+    edition_date: str | None = None,
+    recent_items: list[dict[str, Any]] | None = None,
     namer: Any = None,
 ) -> list[dict[str, Any]]:
-    """Group a picked slate by shared story. Source title is no longer the bucket."""
-    return group_slate_items(items, namer=namer)
+    """Group a picked slate by recent topic volume. Slate selection runs first."""
+    return group_slate_by_topic_volume(
+        items,
+        store=store,
+        edition_date=edition_date,
+        recent_items=recent_items,
+        namer=namer,
+    )
 
 
 def catch_up_lines(store: StateStore, slate_ids: set[str]) -> list[dict[str, Any]]:
@@ -194,7 +204,12 @@ def build_edition(
         "status": "ready",
         "theme": theme,
         "gist": gist,
-        "groups": group_items(slate, namer=namer),
+        "groups": group_items(
+            slate,
+            store=store,
+            edition_date=edition_date,
+            namer=namer,
+        ),
         "items": slate,
         "citations": cite_items(slate),
         "catch_up": catch_up,
