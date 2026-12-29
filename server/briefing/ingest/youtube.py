@@ -1,15 +1,20 @@
-"""YouTube channel lookup and public upload feeds.
+"""YouTube channel lookup and upload ingest.
 
-The upload feed is the public Atom URL documented for YouTube push notifications:
+The public Atom upload feed is the no-key path:
 https://www.youtube.com/feeds/videos.xml?channel_id=CHANNEL_ID
+That host has been returning intermittent 503s. When YOUTUBE_API_KEY is set,
+a failed feed falls through to the Data API uploads playlist before the
+channel videos page.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import re
 from datetime import datetime, timedelta, timezone
 from typing import Any
+from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlencode, urlparse
 from urllib.request import Request, urlopen
 
@@ -184,15 +189,123 @@ def parse_channel_videos_page(html: str, source: dict[str, Any], *, limit: int =
     return rows
 
 
-def fetch_uploads(channel_id: str, source: dict[str, Any], xml_text: str | None = None) -> list[dict[str, Any]]:
-    feed_source = dict(source)
+def _api_get(path: str, params: dict[str, str], api_key: str) -> dict[str, Any]:
+    """GET one Data API list method. Public channel data needs only an API key."""
+    query = urlencode({**params, "key": api_key})
+    req = Request(
+        f"https://www.googleapis.com/youtube/v3/{path}?{query}",
+        headers={"User-Agent": USER_AGENT},
+    )
+    try:
+        with urlopen(req, timeout=20) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except HTTPError as exc:
+        # Keep the key out of the error text. The request URL includes it.
+        raise RuntimeError(f"YouTube Data API {path} failed with HTTP {exc.code}") from None
+
+
+def uploads_playlist_id(channel_id: str, api_key: str) -> str:
+    """Return the channel's uploads playlist id from channels.list."""
+    payload = _api_get("channels", {"part": "contentDetails", "id": channel_id}, api_key)
+    items = payload.get("items") or []
+    if not items:
+        raise RuntimeError(f"YouTube Data API found no channel {channel_id}")
+    playlist_id = ((items[0].get("contentDetails") or {}).get("relatedPlaylists") or {}).get("uploads")
+    if not playlist_id:
+        raise RuntimeError(f"YouTube Data API found no uploads playlist for {channel_id}")
+    return str(playlist_id)
+
+
+def rows_from_playlist_items(payload: dict[str, Any], source: dict[str, Any], *, limit: int = 8) -> list[dict[str, Any]]:
+    """Map playlistItems.list JSON to the same item shape as the Atom parser."""
+    rows: list[dict[str, Any]] = []
+    for item in payload.get("items") or []:
+        status = (item.get("status") or {}).get("privacyStatus")
+        if status and status != "public":
+            continue
+        snippet = item.get("snippet") or {}
+        details = item.get("contentDetails") or {}
+        video_id = details.get("videoId") or (snippet.get("resourceId") or {}).get("videoId")
+        title = snippet.get("title") or ""
+        if not video_id or not title or title == "Private video" or title == "Deleted video":
+            continue
+        url = f"https://www.youtube.com/watch?v={video_id}"
+        description = snippet.get("description") or title
+        published = details.get("videoPublishedAt") or snippet.get("publishedAt") or ""
+        rows.append(
+            {
+                "id": item_id_for_url(url),
+                "kind": "video",
+                "title": title,
+                "source": source["id"],
+                "source_title": source.get("title") or source["id"],
+                "section": source.get("section") or "other",
+                "excerpt": description[:280],
+                "body": description[:4000],
+                "url": url,
+                "cluster": cluster_key(title),
+                "published_at": published,
+                "headline_only": False,
+                "show": "",
+            }
+        )
+        if len(rows) >= limit:
+            break
+    return rows
+
+
+def fetch_uploads_via_api(
+    channel_id: str,
+    source: dict[str, Any],
+    api_key: str,
+    *,
+    limit: int = 8,
+) -> list[dict[str, Any]]:
+    """Fetch recent uploads through the Data API.
+
+    The uploads playlist id is cached on the subscription so later runs skip
+    the extra channels.list call. Each list request costs about one quota unit.
+    """
+    playlist_id = source.get("uploads_playlist_id") or uploads_playlist_id(channel_id, api_key)
+    source["uploads_playlist_id"] = playlist_id
+    payload = _api_get(
+        "playlistItems",
+        {
+            "part": "snippet,contentDetails,status",
+            "playlistId": str(playlist_id),
+            "maxResults": str(limit),
+        },
+        api_key,
+    )
+    return rows_from_playlist_items(payload, source, limit=limit)
+
+
+def fetch_uploads(
+    channel_id: str,
+    source: dict[str, Any],
+    xml_text: str | None = None,
+    api_key: str | None = None,
+) -> list[dict[str, Any]]:
+    feed_source = source
     feed_source["kind"] = "video"
-    if xml_text is None:
+    if xml_text is not None:
+        return parse_feed(xml_text, feed_source)
+    try:
+        xml_text = fetch_text(channel_feed_url(channel_id))
+        return parse_feed(xml_text, feed_source)
+    except Exception as feed_exc:
+        key = api_key if api_key is not None else os.environ.get("YOUTUBE_API_KEY")
+        api_exc: Exception | None = None
+        if key:
+            try:
+                return fetch_uploads_via_api(channel_id, feed_source, key)
+            except Exception as exc:
+                api_exc = exc
+        # Last resort when the feed is down and the Data API is unavailable.
         try:
-            xml_text = fetch_text(channel_feed_url(channel_id))
-        except Exception:
-            # YouTube's public RSS host sometimes returns 503. The channel
-            # videos page is the public listing of the same uploads.
             html = fetch_text(f"https://www.youtube.com/channel/{channel_id}/videos")
             return parse_channel_videos_page(html, feed_source)
-    return parse_feed(xml_text, feed_source)
+        except Exception as page_exc:
+            if api_exc is not None:
+                raise RuntimeError(f"{api_exc}; channel page fallback also failed: {page_exc}") from page_exc
+            raise RuntimeError(f"{feed_exc}; channel page fallback also failed: {page_exc}") from page_exc

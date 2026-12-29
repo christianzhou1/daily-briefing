@@ -13,6 +13,7 @@ from briefing.ingest.youtube import (
     channel_id_from_public_page,
     fetch_uploads,
     parse_channel_videos_page,
+    rows_from_playlist_items,
 )
 from briefing.web.server import seed_demo
 from briefing.morning_mvp import run_morning
@@ -126,6 +127,59 @@ def test_youtube_channel_id_and_atom():
     assert page_rows[0]["kind"] == "video"
     assert page_rows[0]["title"] == "Studio session"
     assert page_rows[0]["published_at"].startswith("20")
+    api_rows = rows_from_playlist_items(
+        {
+            "items": [
+                {
+                    "snippet": {
+                        "title": "Charli XCX vs. Sky Ferreira",
+                        "description": "A review.",
+                        "publishedAt": "2026-12-28T12:00:00Z",
+                        "resourceId": {"videoId": "abc123xyz01"},
+                    },
+                    "contentDetails": {"videoId": "abc123xyz01", "videoPublishedAt": "2026-12-28T12:00:00Z"},
+                    "status": {"privacyStatus": "public"},
+                },
+                {
+                    "snippet": {"title": "Private video", "resourceId": {"videoId": "private0001"}},
+                    "contentDetails": {"videoId": "private0001"},
+                    "status": {"privacyStatus": "private"},
+                },
+            ]
+        },
+        {"id": "yt-demo", "title": "fantano", "section": "other"},
+    )
+    assert len(api_rows) == 1
+    assert api_rows[0]["kind"] == "video"
+    assert api_rows[0]["url"] == "https://www.youtube.com/watch?v=abc123xyz01"
+    assert api_rows[0]["published_at"] == "2026-12-28T12:00:00Z"
+
+
+def test_fetch_uploads_uses_data_api_when_feed_fails(monkeypatch):
+    def boom(url, timeout=20.0, retries=3):
+        if "feeds/videos.xml" in url:
+            raise RuntimeError("feed 503")
+        raise AssertionError(f"unexpected fetch {url}")
+
+    def fake_api(channel_id, source, api_key, limit=8):
+        assert api_key == "test-key"
+        source["uploads_playlist_id"] = "UUdemo"
+        return [
+            {
+                "id": "c_api",
+                "kind": "video",
+                "title": "API upload",
+                "url": "https://www.youtube.com/watch?v=apiupload1",
+                "source": source["id"],
+            }
+        ]
+
+    monkeypatch.setattr("briefing.ingest.youtube.fetch_text", boom)
+    monkeypatch.setattr("briefing.ingest.youtube.fetch_uploads_via_api", fake_api)
+    source = {"id": "yt-demo", "title": "fantano", "section": "other"}
+    rows = fetch_uploads("UCnxQ8o9RpqxGF2oLHcCn9VQ", source, api_key="test-key")
+    assert rows[0]["title"] == "API upload"
+    assert source["uploads_playlist_id"] == "UUdemo"
 
 
 def test_demo_seed_uses_catalog_and_top_youtube(tmp_path: Path):

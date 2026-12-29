@@ -114,7 +114,7 @@ Open `http://127.0.0.1:8765`. `--demo` seeds the agreed RSS catalog, including O
 
 State is stored in `data/mvp-state.json` (gitignored). Items are never deleted. Shown and unread items leave the next slate and stay in history. Skip does not return. Only saved items form a backlog.
 
-YouTube channel URLs with `/channel/UC…` work without an API key, using the public upload feed. An `@handle` can be resolved from that channel's public page when `YOUTUBE_API_KEY` is unset. Listing your existing YouTube subscriptions needs `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`. Adding a channel in this app does not subscribe you on YouTube.
+YouTube channel URLs with `/channel/UC…` work without an API key, using the public upload feed. That feed can return 503. When `YOUTUBE_API_KEY` is set, a failed feed falls through to the Data API uploads playlist. Without a key, ingest uses the channel videos page. An `@handle` can be resolved from that channel's public page when `YOUTUBE_API_KEY` is unset. Listing your existing YouTube subscriptions needs `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`. Adding a channel in this app does not subscribe you on YouTube.
 
 Calendar checks use Google Calendar when authorized, otherwise a local calendar. Writes happen only after you confirm. Outlook is not in this MVP.
 
