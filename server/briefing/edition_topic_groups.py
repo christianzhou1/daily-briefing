@@ -33,6 +33,9 @@ GENERIC_HEADLINE_WORDS = frozenset(
     into across around nearly almost still just back set take takes taking makes made make
     chief top high low large small major minor local national global world next last first
     able unable continue continues continued expected expect expects expected expecting
+    best worst better worse time times future futures like likes it's its thing things way
+    ways people year years month months day days today tonight week weeks read reads watch
+    watching video videos show shows episode episodes new news part parts full live
     """.split()
 )
 
@@ -74,6 +77,8 @@ def banned_tokens(store: StateStore | None) -> set[str]:
 def refined_token_list(text: str, banned: set[str]) -> list[str]:
     tokens = []
     for raw in tokenize(text or ""):
+        if raw.startswith("'") or raw.endswith("'"):
+            continue
         token = normalize_topic_token(raw)
         if token in STOPWORDS or token in banned or token in GENERIC_HEADLINE_WORDS:
             continue
@@ -280,6 +285,10 @@ def build_topic_groups(
     for key, _, _ in ranked:
         cluster = buckets.get(key) or []
         if not cluster:
+            continue
+        # One slate item on a lone keyword usually is not a readable topic heading.
+        if len(cluster) == 1 and " " not in key:
+            leftovers.extend(cluster)
             continue
         groups.append(_group_dict(index, topic_label(key), cluster))
         index += 1
