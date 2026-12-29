@@ -18,6 +18,7 @@ def run_morning(
     edition_date: str | None = None,
     fetch: FetchFn | None = None,
     rebuild: bool = False,
+    namer: Any = None,
 ) -> dict[str, Any]:
     edition_date = edition_date or edition_date_now()
     ingest_kwargs = {"edition_date": edition_date}
@@ -29,7 +30,12 @@ def run_morning(
     if rebuild or (existing and not existing.get("items") and store.data["items"]):
         store.data["editions"].pop(edition_date, None)
     events = calendar_events_for(store, today=edition_date)
-    edition = build_edition(store, edition_date=edition_date, calendar_events=events)
+    edition = build_edition(
+        store,
+        edition_date=edition_date,
+        calendar_events=events,
+        namer=namer,
+    )
     notice = notify_edition_ready(store, edition_date)
     reminders = due_reminders(store, today=edition_date)
     return {"ingest": ingest, "edition": edition, "notice": notice, "reminders": reminders}

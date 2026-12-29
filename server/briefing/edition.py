@@ -1,13 +1,12 @@
 """Build a finite grouped morning edition from unseen items.
 
-The reader picks a finite newest-first slate, then groups those items,
-cites them, and adds a one-line catch-up for sources that still have
-unseen items off the slate.
+The reader picks a finite newest-first slate, then groups those items by
+shared story, cites them, and adds a one-line catch-up for sources that
+still have unseen items off the slate.
 """
 
 from __future__ import annotations
 
-import re
 from collections import defaultdict
 from datetime import datetime
 from typing import Any
@@ -15,12 +14,10 @@ from zoneinfo import ZoneInfo
 
 from briefing.coming_up import coming_up_from_items, parse_today
 from briefing.config import CuratorConfig
+from briefing.edition_groups import group_slate_items
 from briefing.repo.state import StateStore
 from briefing.skip_memory import candidate_items
 
-STOP = frozenset(
-    "the a an of to and in on for with from by as at is are was were be this that it its".split()
-)
 READER_TZ = "America/Toronto"
 
 
@@ -29,26 +26,13 @@ def edition_date_now(now: datetime | None = None) -> str:
     return current.date().isoformat()
 
 
-def _group_label(item: dict[str, Any]) -> str:
-    # Source title is a stabler group than the first word of a headline.
-    if item.get("source_title"):
-        return str(item["source_title"])
-    words = re.findall(r"[A-Za-z][A-Za-z0-9'-]{2,}", item.get("title") or "")
-    kept = [word for word in words if word.lower() not in STOP]
-    if kept:
-        return kept[0].capitalize()
-    return (item.get("kind") or "item").capitalize()
-
-
-def group_items(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    buckets: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    order: list[str] = []
-    for item in items:
-        label = _group_label(item)
-        if label not in buckets:
-            order.append(label)
-        buckets[label].append(item)
-    return [{"label": label, "items": buckets[label]} for label in order]
+def group_items(
+    items: list[dict[str, Any]],
+    *,
+    namer: Any = None,
+) -> list[dict[str, Any]]:
+    """Group a picked slate by shared story. Source title is no longer the bucket."""
+    return group_slate_items(items, namer=namer)
 
 
 def catch_up_lines(store: StateStore, slate_ids: set[str]) -> list[dict[str, Any]]:
@@ -160,10 +144,12 @@ def build_edition(
     *,
     edition_date: str | None = None,
     calendar_events: list[dict[str, Any]] | None = None,
+    namer: Any = None,
 ) -> dict[str, Any]:
     edition_date = edition_date or edition_date_now()
     existing = store.data["editions"].get(edition_date)
     if existing:
+        # Reload keeps the stored groups and names. Naming runs once per date.
         return existing
 
     candidates = candidate_items(store)
@@ -208,7 +194,7 @@ def build_edition(
         "status": "ready",
         "theme": theme,
         "gist": gist,
-        "groups": group_items(slate),
+        "groups": group_items(slate, namer=namer),
         "items": slate,
         "citations": cite_items(slate),
         "catch_up": catch_up,
