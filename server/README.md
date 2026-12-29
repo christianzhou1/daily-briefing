@@ -114,6 +114,8 @@ Open `http://127.0.0.1:8765`. `--demo` seeds the agreed RSS catalog, including O
 
 State is stored in `data/mvp-state.json` (gitignored). Items are never deleted. Shown and unread items leave the next slate and stay in history. Skip does not return. Only saved items form a backlog.
 
+The History section keeps that item list and adds derived views over the stored items, including skipped ones. Topic volume counts keywords from each item title and excerpt, by day in America/Toronto. Per-source history shows volume, days with items, a simple consistency measure, a short up/flat/down trend when enough days exist, and that source's top topics. Shared coverage lists stories that two or more of your sources covered in the same week, grouped by overlapping title words. Exclusive coverage lists stories only one of your sources covered, after a two-day wait so a later report is not missed. These views are also on `/api/history`. A short demo history says so plainly instead of drawing a fake trend.
+
 YouTube channel URLs with `/channel/UC…` work without an API key, using the public upload feed. That feed can return 503. When `YOUTUBE_API_KEY` is set, a failed feed falls through to the Data API uploads playlist. Without a key, ingest uses the channel videos page. An `@handle` can be resolved from that channel's public page when `YOUTUBE_API_KEY` is unset. Listing your existing YouTube subscriptions needs `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`. Adding a channel in this app does not subscribe you on YouTube.
 
 Calendar checks use Google Calendar when authorized, otherwise a local calendar. Writes happen only after you confirm. Outlook is not in this MVP.
