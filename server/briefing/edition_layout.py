@@ -37,6 +37,7 @@ from briefing.edition_topic_groups import (
     recent_history_rows,
     topic_label,
 )
+from briefing.edition_reports import REPORT_VERSION, try_report
 from briefing.repo.state import StateStore
 
 SMALL_POOL_ITEM_CAP = 12
@@ -223,9 +224,14 @@ def section_wants_note(section: dict[str, Any]) -> bool:
     return section.get("kind") == "group" or bool(section.get("uncategorized"))
 
 
+def writes_reports(writer: Any) -> bool:
+    return callable(getattr(writer, "write_report", None))
+
+
 def apply_layout_notes(
     sections: list[dict[str, Any]],
     *,
+    rewrite: bool = False,
     note_writer: Any = None,
 ) -> tuple[list[dict[str, Any]], str]:
     """Attach editor notes. Returns sections and edition-level note."""
@@ -246,7 +252,19 @@ def apply_layout_notes(
         existing = str(row.get("editor_note") or "").strip()
         if existing:
             row["editor_note"] = existing
-            return row
+            if not rewrite or row.get("report"):
+                return row
+        if writes_reports(writer):
+            report = try_report(payload, row.get("items") or [], writer)
+            if report:
+                row["report"] = report
+                row["editor_note"] = " ".join(s["text"] for s in report)
+                row["cited_ids"] = list(
+                    dict.fromkeys(i for s in report for i in s["cited_ids"])
+                )
+                return row
+            if existing:
+                return row
         note, cited_ids = try_cited_note(
             payload, row.get("items") or [], note_writer=writer
         )
@@ -289,6 +307,7 @@ def layout_from_sections(
     if categorized:
         layout["grouping"] = CATEGORY_GROUPING
         layout["version"] = CATEGORY_LAYOUT_VERSION
+        layout["report_version"] = REPORT_VERSION
     return layout
 
 

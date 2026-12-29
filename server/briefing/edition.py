@@ -15,6 +15,7 @@ from zoneinfo import ZoneInfo
 from briefing.coming_up import coming_up_from_items, parse_today
 from briefing.config import CuratorConfig
 from briefing.edition_categories import resolve_categorizer
+from briefing.edition_editor_notes import default_note_writer
 from briefing.edition_layout import (
     apply_layout_notes,
     build_category_sections,
@@ -23,7 +24,9 @@ from briefing.edition_layout import (
     layout_is_current,
     layout_slate_item_ids,
     section_wants_note,
+    writes_reports,
 )
+from briefing.edition_reports import REPORT_VERSION
 from briefing.repo.state import StateStore
 from briefing.skip_memory import candidate_items
 
@@ -178,6 +181,24 @@ def enrich_stored_edition(
                 sections, slate, note_writer=writer, categorized=True
             )
             return {**edition, "layout": layout, "groups": layout["groups"], "editor_note": ""}, True
+
+    # Older notes become cited reports; the slate and groups stay as they are.
+    stored = edition.get("layout") or {}
+    if layout_is_current(stored) and stored.get("report_version") != REPORT_VERSION:
+        reporter = default_note_writer() if writer is None else writer
+        if writes_reports(reporter):
+            sections, _ = apply_layout_notes(
+                list(stored.get("sections") or []), note_writer=reporter, rewrite=True
+            )
+            if any(row.get("report") for row in sections):
+                layout = {
+                    **stored,
+                    "sections": sections,
+                    "groups": [row for row in sections if row.get("kind") == "group"],
+                    "report_version": REPORT_VERSION,
+                }
+                return {**edition, "layout": layout, "groups": layout["groups"]}, True
+            return edition, False
 
     if has_layout and notes_complete:
         return edition, False

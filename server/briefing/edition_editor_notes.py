@@ -353,11 +353,17 @@ class _LiveNoteWriter:
     def __call__(self, payload: dict[str, Any]) -> dict[str, Any]:
         return self._complete(note_system_prompt(payload), payload)
 
+    def write_report(self, system: str, payload: dict[str, Any]) -> dict[str, Any]:
+        return self._complete(system, payload)
+
     def check(self, note: str, items: list[dict[str, Any]]) -> str:
         """Return the grounding problem, or an empty string."""
-        raw = self._complete(
+        return self.check_report(
             CHECK_SYSTEM_PROMPT, {"editor_note": note, "items": note_item_fields(items)}
         )
+
+    def check_report(self, system: str, payload: dict[str, Any]) -> str:
+        raw = self._complete(system, payload)
         if raw.get("grounded") is True:
             return ""
         if raw.get("grounded") is False:

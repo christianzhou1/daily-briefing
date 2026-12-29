@@ -46,6 +46,12 @@
     .plain-slate .card:first-child { margin-top: 0; }
     .story-group + .uncategorized { margin-top: 28px; padding-top: 6px; border-top: 1px solid var(--line); }
     .note-cites { font-size: 0.85rem; margin: -8px 0 12px; }
+    .report { margin: 10px 0 16px; padding-left: 14px; border-left: 3px solid var(--line); max-width: 72ch; }
+    .report p { margin: 0 0 10px; line-height: 1.6; }
+    .report p:last-child { margin-bottom: 0; }
+    .cite { font: 0.75rem/1 system-ui, sans-serif; white-space: nowrap; color: var(--muted); }
+    .cite a { text-decoration: none; }
+    .cite a:hover, .cite a:focus { text-decoration: underline; }
   </style>
 </head>
 <body>
@@ -167,6 +173,54 @@
         el.appendChild(row);
       }
       return el;
+    }
+
+    function reportBlock(section) {
+      const items = section.items || [];
+      const byId = new Map(items.map((item) => [item.id, item]));
+      const nameOf = (item) => item.source_title || item.source || "Source";
+      const totals = {}, seen = {}, labels = {};
+      for (const item of items) totals[nameOf(item)] = (totals[nameOf(item)] || 0) + 1;
+      for (const item of items) {
+        const name = nameOf(item);
+        seen[name] = (seen[name] || 0) + 1;
+        labels[item.id] = totals[name] > 1 ? `${name} ${seen[name]}` : name;
+      }
+      const block = document.createElement("div");
+      block.className = "report";
+      let para = null, current = null;
+      for (const sentence of section.report) {
+        if (!para || sentence.paragraph !== current) {
+          para = document.createElement("p");
+          current = sentence.paragraph;
+          block.appendChild(para);
+        } else {
+          para.append(" ");
+        }
+        para.append(sentence.text);
+        const cited = (sentence.cited_ids || []).map((id) => byId.get(id)).filter(Boolean);
+        if (!cited.length) continue;
+        const cite = document.createElement("span");
+        cite.className = "cite";
+        cite.append("[");
+        cited.forEach((item, index) => {
+          if (index) cite.append(", ");
+          const safe = /^https?:\/\//i.test(item.url || "");
+          const el = document.createElement(safe ? "a" : "span");
+          el.textContent = labels[item.id];
+          el.title = item.title || "";
+          if (safe) {
+            el.href = item.url;
+            el.target = "_blank";
+            el.rel = "noopener";
+            el.setAttribute("aria-label", `Source: ${labels[item.id]}, ${item.title || ""}`);
+          }
+          cite.appendChild(el);
+        });
+        cite.append("]");
+        para.append("\u00a0", cite);
+      }
+      return block;
     }
 
     function escapeHtml(value) {
@@ -525,7 +579,10 @@
           if (section.kind === "plain") {
             const wrap = document.createElement("div");
             wrap.className = section.uncategorized ? "plain-slate uncategorized" : "plain-slate";
-            if (section.uncategorized && section.editor_note) {
+            const hasReport = Array.isArray(section.report) && section.report.length > 0;
+            if (hasReport) {
+              wrap.appendChild(reportBlock(section));
+            } else if (section.uncategorized && section.editor_note) {
               const note = document.createElement("p");
               note.className = "muted editor-note";
               note.textContent = section.editor_note;
@@ -548,10 +605,12 @@
           } else if (section.kind === "group") {
             const wrap = document.createElement("div");
             wrap.className = "story-group";
-            const groupNote = section.editor_note
+            const hasReport = Array.isArray(section.report) && section.report.length > 0;
+            const groupNote = section.editor_note && !hasReport
               ? `<p class="muted editor-note">${escapeHtml(section.editor_note)}</p>`
               : "";
             wrap.innerHTML = `<h3>${escapeHtml(section.label || "")}</h3>${groupNote}`;
+            if (hasReport) wrap.appendChild(reportBlock(section));
             for (const item of section.items || []) {
               wrap.appendChild(itemCard(item, itemActions(item)));
             }
