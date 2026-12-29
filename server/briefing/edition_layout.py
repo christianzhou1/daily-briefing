@@ -1,8 +1,8 @@
 """Lay out a picked slate into plain cards and real multi-item groups.
 
 Slate selection stays in `pick_reader_slate()`. When a model is available, it
-assigns the slate to broad categories and any leftover items follow as plain
-cards under one cited note.
+forms focused groups for shared stories and general categories for loosely
+related items. Any leftover items follow as plain cards under one cited note.
 
 Without a model, or when its answer is unusable, a real group is either a
 same-story cluster of two or more items or a refined recent topic shared by
@@ -15,7 +15,7 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
-from briefing.edition_categories import categorize_slate, resolve_categorizer
+from briefing.edition_categories import STORY_KIND, categorize_slate, resolve_categorizer
 from briefing.edition_editor_notes import (
     default_note_writer,
     edition_note_payload,
@@ -41,6 +41,9 @@ from briefing.repo.state import StateStore
 
 SMALL_POOL_ITEM_CAP = 12
 CATEGORY_GROUPING = "category"
+FOCUSED_GROUPING = "focused"
+# Raise this when the grouping or note style changes, so stored editions regroup.
+CATEGORY_LAYOUT_VERSION = 2
 
 
 def _story_multi_clusters(items: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
@@ -174,14 +177,19 @@ def build_category_sections(
     slate: list[dict[str, Any]],
     categorizer: Any,
 ) -> list[dict[str, Any]] | None:
-    """Categories first, then leftover items as plain cards with no heading."""
+    """Focused stories, then categories, then leftovers with no heading."""
     result = categorize_slate(slate, categorizer)
     if result is None:
         return None
     categories, leftover = result
     sections = [
-        _group_record(index, label, members, grouping=CATEGORY_GROUPING)
-        for index, (label, members) in enumerate(categories, start=1)
+        _group_record(
+            index,
+            label,
+            members,
+            grouping=FOCUSED_GROUPING if kind == STORY_KIND else CATEGORY_GROUPING,
+        )
+        for index, (label, kind, members) in enumerate(categories, start=1)
     ]
     if leftover:
         sections.append(
@@ -199,7 +207,13 @@ def build_category_sections(
 def _section_note_payload(section: dict[str, Any]) -> dict[str, Any] | None:
     items = section.get("items") or []
     if section.get("kind") == "group":
-        return group_note_payload(str(section["id"]), items)
+        payload = group_note_payload(str(section["id"]), items)
+        if section.get("grouping") in (FOCUSED_GROUPING, CATEGORY_GROUPING):
+            payload["heading"] = section.get("label") or ""
+            payload["group_kind"] = (
+                STORY_KIND if section["grouping"] == FOCUSED_GROUPING else "category"
+            )
+        return payload
     if section.get("uncategorized"):
         return uncategorized_note_payload(items)
     return None
@@ -274,7 +288,15 @@ def layout_from_sections(
     }
     if categorized:
         layout["grouping"] = CATEGORY_GROUPING
+        layout["version"] = CATEGORY_LAYOUT_VERSION
     return layout
+
+
+def layout_is_current(layout: dict[str, Any]) -> bool:
+    return (
+        layout.get("grouping") == CATEGORY_GROUPING
+        and layout.get("version") == CATEGORY_LAYOUT_VERSION
+    )
 
 
 def build_edition_layout(

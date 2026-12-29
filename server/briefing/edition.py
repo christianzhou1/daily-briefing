@@ -16,11 +16,11 @@ from briefing.coming_up import coming_up_from_items, parse_today
 from briefing.config import CuratorConfig
 from briefing.edition_categories import resolve_categorizer
 from briefing.edition_layout import (
-    CATEGORY_GROUPING,
     apply_layout_notes,
     build_category_sections,
     build_edition_layout,
     layout_from_sections,
+    layout_is_current,
     layout_slate_item_ids,
     section_wants_note,
 )
@@ -169,9 +169,9 @@ def enrich_stored_edition(
     notes_complete = _edition_notes_complete(edition)
     writer = _note_writer_arg(note_writer=note_writer)
 
-    # A stored fallback layout gets one more chance at model categories.
-    # Once categorized, the stored layout is final for that edition.
-    if (edition.get("layout") or {}).get("grouping") != CATEGORY_GROUPING:
+    # A fallback or outdated layout gets another chance at model grouping.
+    # A current categorized layout is final for that edition.
+    if not layout_is_current(edition.get("layout") or {}):
         sections = build_category_sections(slate, resolve_categorizer(categorizer, writer))
         if sections is not None:
             layout = layout_from_sections(
